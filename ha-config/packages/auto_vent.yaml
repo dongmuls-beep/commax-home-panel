@@ -366,3 +366,31 @@ automation:
               notification_id: vent_auto_mismatch
               title: 환기 확인 필요
               message: 밖에서 켠 환기를 공기가 깨끗해서 두 번 껐지만 아직 꺼지지 않았습니다.
+
+  # Outdoor PM2.5 missing: ventilation then treats outdoor air
+  # as clean, so tell the user. Daytime only; a night outage is reported at 07:00.
+  - id: p6_outdoor_pm25_lost
+    alias: 바깥 미세먼지 끊김 알림
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: sensor.outdoor_pm25
+        to: [unknown, unavailable]
+        for: "00:10:00"
+      - trigger: time
+        at: "07:00:00"
+    conditions:
+      - condition: time
+        after: "07:00:00"
+        before: "23:00:00"
+      - condition: state
+        entity_id: sensor.outdoor_pm25
+        state: [unknown, unavailable]
+        for: "00:10:00"
+    actions:
+      - action: telegram_bot.send_message
+        data:
+          entity_id: notify.telegram_owner
+          title: "📡 바깥 미세먼지 값 끊김"
+          message: >
+            에어코리아 값이 3시간 넘게 들어오지 않음. 다시 들어올 때까지 바깥 공기를 깨끗한 것으로 보고 정기 환기를 켬. 먼지가 심한 날이면 환기를 직접 꺼줘.

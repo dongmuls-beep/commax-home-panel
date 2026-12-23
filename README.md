@@ -1,8 +1,8 @@
 # 코맥스 월패드 아파트용 Home Assistant 구성
 
-코맥스(COMMAX) IoT 월패드가 있는 한국 아파트를 기준으로 만든 Home Assistant 설정과 웹 대시보드입니다. 난방, 환기, 공기질, 검침, 공기청정기, 로봇청소기를 한곳에서 보고 제어합니다.
+**한국어** | [English](README.en.md)
 
-> **English:** Built for Korean apartments with a COMMAX wall pad (ondol floor heating, built-in ventilation, AirKorea air data, Korean UI). If you live elsewhere, please adapt the entities, thresholds, schedule and data sources yourself. No support is provided.
+코맥스(COMMAX) IoT 월패드가 있는 한국 아파트를 기준으로 만든 Home Assistant 설정과 웹 대시보드입니다. 난방, 환기, 공기질, 검침, 공기청정기, 로봇청소기를 한곳에서 보고 제어합니다.
 
 ## 화면
 

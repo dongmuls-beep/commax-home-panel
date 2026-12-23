@@ -11,6 +11,7 @@ Read side only calls script.heat_slot (pure lookup), at most once per hour.
 POST /api/control (allowlist, see validate_control) queues commands through
 script.commax_cmd / script.heat_set, or the LG purifier directly.
 HA token is read from /run/ha_token and never reaches the browser. stdlib only.
+Local preview without HA:  python server.py --mock
 """
 import json
 import math

@@ -1,0 +1,490 @@
+{
+ "now": "01-15(목) 19:00",
+ "updated": 1800000000,
+ "weekend": false,
+ "outside": {
+  "temp": -3.0,
+  "label": "맑음"
+ },
+ "down": false,
+ "down_list": [],
+ "unavailable": 0,
+ "away": {
+  "armed": false,
+  "phase": "idle",
+  "type": "short",
+  "end": null
+ },
+ "rooms": [
+  {
+   "id": "climate.geosil",
+   "key": "geosil",
+   "name": "거실",
+   "state": "heat",
+   "current": 21.0,
+   "target": 21.0,
+   "active": true
+  },
+  {
+   "id": "climate.cimsil1",
+   "key": "cimsil1",
+   "name": "침실1",
+   "state": "heat",
+   "current": 21.0,
+   "target": 20.0,
+   "active": true
+  },
+  {
+   "id": "climate.cimsil2",
+   "key": "cimsil2",
+   "name": "침실2",
+   "state": "heat",
+   "current": 20.0,
+   "target": 20.0,
+   "active": true
+  },
+  {
+   "id": "climate.cimsil3",
+   "key": "cimsil3",
+   "name": "침실3",
+   "state": "off",
+   "current": 19.0,
+   "target": 20.0,
+   "active": false
+  }
+ ],
+ "indoor": {
+  "geosil": 21.0,
+  "cimsil1": 21.0,
+  "sensor_temp": 21.0,
+  "humidity": 45.0
+ },
+ "air": {
+  "co2": 850.0,
+  "co2_grade": "보통",
+  "pm25_living": 12.0,
+  "pm25_living_grade": "좋음",
+  "pm25_bedroom": 18.0,
+  "pm25_bedroom_grade": "보통",
+  "pm25_outdoor": 22.0,
+  "pm25_outdoor_grade": "보통",
+  "purifier_grade": "보통",
+  "vent_level": 1.0,
+  "fan_on": true,
+  "fan_pct": 33,
+  "fan_key": "low",
+  "purifier_on": true,
+  "purifier_speed": "mid"
+ },
+ "energy": {
+  "power_w": 400.0,
+  "electric": {
+   "today": 8.0,
+   "yesterday": 10.0,
+   "yesterday_same": 8.5
+  },
+  "heating": {
+   "today": 20.0,
+   "yesterday": 25.0,
+   "yesterday_same": 21.0
+  },
+  "water": {
+   "today": 0.3,
+   "yesterday": 0.4,
+   "yesterday_same": 0.3
+  },
+  "warm_water": {
+   "today": 0.1,
+   "yesterday": 0.2,
+   "yesterday_same": 0.1
+  },
+  "gas": {
+   "today": 1.0,
+   "yesterday": 1.5,
+   "yesterday_same": 1.2
+  },
+  "hourly_electric": [
+   0.35,
+   0.39,
+   0.43,
+   0.46,
+   0.48,
+   0.5,
+   0.5,
+   0.49,
+   0.48,
+   0.45,
+   0.42,
+   0.39,
+   0.35,
+   0.31,
+   0.27,
+   0.24,
+   0.22,
+   0.2,
+   0.2,
+   0.21,
+   0.22,
+   0.25,
+   0.28,
+   0.32
+  ]
+ },
+ "lights": [
+  {
+   "name": "거실등",
+   "on": true,
+   "key": "geosildeung"
+  },
+  {
+   "name": "통로등",
+   "on": false,
+   "key": "tongrodeung"
+  },
+  {
+   "name": "침실1 조명1",
+   "on": true,
+   "key": "cimsil1_light_1"
+  },
+  {
+   "name": "침실1 조명2",
+   "on": false,
+   "key": "cimsil1_light_2"
+  }
+ ],
+ "light_level": 3.0,
+ "appliances": [
+  {
+   "name": "세탁기",
+   "state": "꺼짐",
+   "active": false
+  },
+  {
+   "name": "워시타워",
+   "state": "꺼짐",
+   "active": false
+  },
+  {
+   "name": "식기세척기",
+   "state": "꺼짐",
+   "active": false
+  },
+  {
+   "name": "스타일러",
+   "state": "꺼짐",
+   "active": false
+  }
+ ],
+ "fridge": {
+  "door_open": false,
+  "fridge": 3.0,
+  "freezer": -19.0
+ },
+ "schedule": {
+  "enabled": true,
+  "slots": [
+   {
+    "at": "07:00",
+    "key": "wake",
+    "label": "기상",
+    "targets": {
+     "거실": 21,
+     "침실1": 20,
+     "침실2": 20,
+     "침실3": 20
+    }
+   },
+   {
+    "at": "08:30",
+    "key": "leave",
+    "label": "외출",
+    "targets": {
+     "거실": 19,
+     "침실1": 18,
+     "침실2": 18,
+     "침실3": 18
+    }
+   },
+   {
+    "at": "17:30",
+    "key": "preheat",
+    "label": "예열",
+    "targets": {
+     "거실": 21,
+     "침실1": 20,
+     "침실2": 20,
+     "침실3": 20
+    }
+   },
+   {
+    "at": "23:00",
+    "key": "sleep",
+    "label": "취침",
+    "targets": {
+     "거실": 19,
+     "침실1": 22,
+     "침실2": 22,
+     "침실3": 22
+    }
+   }
+  ],
+  "current": "preheat",
+  "current_targets": {
+   "거실": 21,
+   "침실1": 20,
+   "침실2": 20,
+   "침실3": 20
+  },
+  "frac": 0.27,
+  "index": 2,
+  "next": {
+   "at": "23:00",
+   "key": "sleep",
+   "label": "취침",
+   "tomorrow": false,
+   "targets": {
+    "거실": 19,
+    "침실1": 22,
+    "침실2": 22,
+    "침실3": 22
+   }
+  }
+ },
+ "chart": {
+  "labels": [
+   "20",
+   "21",
+   "22",
+   "23",
+   "00",
+   "01",
+   "02",
+   "03",
+   "04",
+   "05",
+   "06",
+   "07",
+   "08",
+   "09",
+   "10",
+   "11",
+   "12",
+   "13",
+   "14",
+   "15",
+   "16",
+   "17",
+   "18",
+   "19"
+  ],
+  "now_index": 23,
+  "geosil": [
+   21.0,
+   21.0,
+   21.0,
+   20.9,
+   20.8,
+   20.6,
+   20.5,
+   20.3,
+   20.1,
+   19.9,
+   19.8,
+   19.7,
+   19.6,
+   19.6,
+   19.6,
+   19.7,
+   19.8,
+   20.0,
+   20.1,
+   20.3,
+   20.5,
+   20.6,
+   20.8,
+   20.9
+  ],
+  "cimsil1": [
+   20.8,
+   21.0,
+   21.1,
+   21.2,
+   21.3,
+   21.4,
+   21.4,
+   21.4,
+   21.3,
+   21.2,
+   21.1,
+   21.0,
+   20.8,
+   20.6,
+   20.5,
+   20.4,
+   20.3,
+   20.2,
+   20.2,
+   20.2,
+   20.3,
+   20.4,
+   20.5,
+   20.6
+  ],
+  "geosil_set": [
+   21,
+   21,
+   21,
+   19,
+   19,
+   19,
+   19,
+   19,
+   19,
+   19,
+   19,
+   21,
+   19,
+   19,
+   19,
+   19,
+   19,
+   19,
+   19,
+   19,
+   19,
+   21,
+   21,
+   21
+  ],
+  "cimsil1_set": [
+   20,
+   20,
+   20,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   20,
+   18,
+   18,
+   18,
+   18,
+   18,
+   18,
+   18,
+   18,
+   18,
+   20,
+   20,
+   20
+  ],
+  "heat_kwh": [
+   1.5,
+   1.5,
+   1.5,
+   0.6,
+   0.6,
+   0.6,
+   0.6,
+   0.6,
+   0.6,
+   0.6,
+   0.6,
+   1.5,
+   0.6,
+   0.6,
+   0.6,
+   0.6,
+   0.6,
+   0.6,
+   0.6,
+   0.6,
+   0.6,
+   1.5,
+   1.5,
+   1.5
+  ]
+ },
+ "log": [
+  {
+   "ts": "01-15 18:40",
+   "name": "환기",
+   "old": "꺼짐",
+   "new": "약",
+   "cause": "자동화 (공기질 → 환기 단계 조절)"
+  },
+  {
+   "ts": "01-15 18:20",
+   "name": "공기청정기 속도",
+   "old": "약",
+   "new": "중",
+   "cause": "자동화 (공기청정기 속도 조절)"
+  },
+  {
+   "ts": "01-15 17:30",
+   "name": "거실",
+   "old": "19",
+   "new": "21",
+   "cause": "자동화 (겨울 난방 시간표)"
+  },
+  {
+   "ts": "01-15 17:30",
+   "name": "침실1",
+   "old": "18",
+   "new": "20",
+   "cause": "자동화 (겨울 난방 시간표)"
+  },
+  {
+   "ts": "01-15 12:00",
+   "name": "거실등",
+   "old": "켜짐",
+   "new": "꺼짐",
+   "cause": "외부 (월패드·앱·클라우드)"
+  },
+  {
+   "ts": "01-15 08:30",
+   "name": "거실",
+   "old": "21",
+   "new": "19",
+   "cause": "자동화 (겨울 난방 시간표)"
+  }
+ ],
+ "automations": [
+  {
+   "name": "겨울 난방 시간표",
+   "state": "on",
+   "last": "01-15(목) 17:30"
+  },
+  {
+   "name": "부재 난방 엔진",
+   "state": "on",
+   "last": null
+  },
+  {
+   "name": "공기질 → 환기 단계 조절",
+   "state": "on",
+   "last": "01-15(목) 18:40"
+  },
+  {
+   "name": "공기청정기 속도 조절",
+   "state": "on",
+   "last": "01-15(목) 18:20"
+  }
+ ],
+ "vacuum": {
+  "state": "docked",
+  "label": "충전 중",
+  "battery": 100.0,
+  "station": null,
+  "mop_attached": true,
+  "area": 40.0,
+  "duration": 50.0,
+  "error": null,
+  "mode": "흡입+물걸레",
+  "next_clean": "01-19(월) 13:00"
+ }
+}

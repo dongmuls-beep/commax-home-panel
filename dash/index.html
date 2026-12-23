@@ -41,6 +41,7 @@ body {
 }
 button { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
+.recharts-surface:focus:not(:focus-visible) { outline: none; }
 :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: var(--t3); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
@@ -88,13 +89,7 @@ h1 { font-size: 16px; line-height: 24px; font-weight: 600; }
 .nextline { margin-top: 12px; font-size: 13px; line-height: 20px; color: var(--t2); }
 .nextline b { font-weight: 500; color: var(--t1); }
 
-.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; line-height: 16px; color: var(--t2); margin-bottom: 12px; }
-.legend span { display: inline-flex; align-items: center; gap: 8px; }
-.legend i { display: inline-block; width: 16px; height: 0; border-top: 2px solid var(--c); }
-.legend i.dash { border-top: 2px dashed var(--c); opacity: .7; }
-.legend i.box { height: 8px; border: 0; background: var(--bar); width: 8px; border-radius: 2px; }
 #chart { width: 100%; }
-#chart svg { display: block; }
 svg text { font: 400 12px/16px "Pretendard Variable", Pretendard, system-ui, sans-serif; fill: var(--t3); font-variant-numeric: tabular-nums; }
 
 .rows { list-style: none; padding: 0; }
@@ -106,7 +101,8 @@ svg text { font: 400 12px/16px "Pretendard Variable", Pretendard, system-ui, san
 .rows .v small { color: var(--t3); font-size: 13px; margin-left: 4px; }
 .rows .grp { color: var(--t3); font-size: 12px; line-height: 16px; min-height: 0; padding: 16px 0 4px; border-top: 1px solid var(--hair); display: block; }
 .mini { margin-top: 16px; }
-.mini svg { display: block; width: 100%; height: 40px; }
+#chart { min-height: 440px; }
+.mini { min-height: 88px; }
 .mini .cap { font-size: 12px; line-height: 16px; color: var(--t3); margin-top: 8px; }
 
 .log { list-style: none; padding: 0; }
@@ -214,6 +210,7 @@ svg text { font: 400 12px/16px "Pretendard Variable", Pretendard, system-ui, san
   .stat .big em { display: block; margin-left: 0; font-size: 14px; line-height: 20px; }
   .tg, .seg button { min-height: 40px; }
   .slot .vals { display: none; }
+  #chart { min-height: 260px; }
   .slot { padding: 0 8px; gap: 4px; flex-direction: column; justify-content: center; align-items: flex-start; }
   .slot .tm { font-size: 12px; line-height: 16px; }
   .slot .lb { font-size: 13px; line-height: 16px; }
@@ -250,8 +247,7 @@ svg text { font: 400 12px/16px "Pretendard Variable", Pretendard, system-ui, san
   <div class="grid">
     <section class="card c8" id="chartcard">
       <h2><svg class="i" viewBox="0 0 24 24"><path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/></svg>최근 24시간 실내 온도</h2>
-      <div class="legend" id="legend"></div>
-      <div id="chart" role="img" aria-label="최근 24시간 거실과 침실 실내 온도, 설정 온도, 난방 사용량"></div>
+      <div id="chart" role="group" aria-label="최근 24시간 거실과 침실 실내 온도, 설정 온도, 난방 사용량"></div>
     </section>
     <section class="card c4" id="heat">
       <h2><svg class="i" viewBox="0 0 24 24"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>난방</h2>
@@ -265,7 +261,7 @@ svg text { font: 400 12px/16px "Pretendard Variable", Pretendard, system-ui, san
     <section class="card c4" id="energy">
       <h2><svg class="i" viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>에너지와 물</h2>
       <ul class="rows" id="energyrows"></ul>
-      <div class="mini"><svg id="mini" viewBox="0 0 192 40" preserveAspectRatio="none" role="img" aria-label="시간별 전기 사용량"></svg><div class="cap">시간별 전기 사용 · 최근 24시간</div></div>
+      <div class="mini" id="mini" role="group" aria-label="시간별 전기 사용량"></div>
     </section>
     <section class="card c4" id="dev">
       <h2><svg class="i" viewBox="0 0 24 24"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>가전과 조명</h2>
@@ -308,7 +304,7 @@ svg text { font: 400 12px/16px "Pretendard Variable", Pretendard, system-ui, san
     var next = isDark() ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', next);
     try { localStorage.setItem('dash-theme', next); } catch (e) {}
-    paintTheme(); if (data) drawCharts();
+    paintTheme();
   });
   paintTheme();
 
@@ -661,75 +657,8 @@ svg text { font: 400 12px/16px "Pretendard Variable", Pretendard, system-ui, san
     });
   }
 
-  // charts
-  var NS = 'http://www.w3.org/2000/svg';
-  function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
-  function drawCharts() { drawMain(); drawMini(); }
-
-  function drawMain() {
-    var ch = data.chart, box = $('chart');
-    var W = Math.max(280, box.clientWidth), H = phone.matches ? 220 : 320;
-    var padL = 40, padR = 8, padT = 8, padB = 24, barH = phone.matches ? 40 : 56, gap = 12;
-    var top = padT, bot = H - padB - barH - gap, n = ch.labels.length, step = (W - padL - padR) / n;
-    var all = [].concat(ch.geosil, ch.cimsil1, ch.geosil_set, ch.cimsil1_set).filter(function (v) { return v != null; });
-    var lo = Math.floor(Math.min.apply(null, all.length ? all : [18])) - 1, hi = Math.ceil(Math.max.apply(null, all.length ? all : [24])) + 1;
-    var st3 = Math.max(1, Math.ceil((hi - lo) / 3)); hi = lo + st3 * 3;
-    var X = function (i) { return padL + (i + 0.5) * step; };
-    var Y = function (v) { return top + (bot - top) * (hi - v) / (hi - lo); };
-    var acc = css('--accent'), t2 = css('--t2'), hair = css('--hair'), bar = css('--bar'), t3 = css('--t3');
-    var out = '';
-    for (var k = 0; k <= 3; k++) {
-      var gv = lo + k * st3, gy = Y(gv);
-      out += '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + gy + '" y2="' + gy + '" stroke="' + hair + '"/><text x="' + (padL - 8) + '" y="' + (gy + 4) + '" text-anchor="end">' + gv + '\u00b0</text>';
-    }
-    // heating bars
-    var mk = Math.max(0.5, Math.max.apply(null, ch.heat_kwh.map(function (v) { return v || 0; })));
-    var by = H - padB;
-    out += '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + by + '" y2="' + by + '" stroke="' + hair + '"/>';
-    ch.heat_kwh.forEach(function (v, i) {
-      if (!v) return;
-      var h = Math.max(1, barH * v / mk), bw = Math.max(2, step * 0.6);
-      out += '<rect x="' + (X(i) - bw / 2) + '" y="' + (by - h) + '" width="' + bw + '" height="' + h + '" rx="2" fill="' + bar + '"/>';
-    });
-    function line(arr, color, w, dash, stepped) {
-      var p = '', prev = null;
-      arr.forEach(function (v, i) {
-        if (v == null) { prev = null; return; }
-        if (stepped) {
-          var xl = X(i) - step / 2, xr = X(i) + step / 2;
-          p += (prev == null ? 'M' : 'L') + xl + ' ' + Y(v) + 'L' + xr + ' ' + Y(v);
-        } else p += (prev == null ? 'M' : 'L') + X(i) + ' ' + Y(v);
-        prev = v;
-      });
-      return p ? '<path d="' + p + '" fill="none" stroke="' + color + '" stroke-width="' + w + '" stroke-linejoin="round" stroke-linecap="round"' + (dash ? ' stroke-dasharray="4 4" opacity=".7"' : '') + '/>' : '';
-    }
-    out += line(ch.geosil_set, acc, 1.5, true, true) + line(ch.cimsil1_set, t2, 1.5, true, true);
-    out += line(ch.cimsil1, t2, 2, false, false) + line(ch.geosil, acc, 2, false, false);
-    [[ch.cimsil1, t2], [ch.geosil, acc]].forEach(function (s) {
-      for (var i = n - 1; i >= 0; i--) if (s[0][i] != null) { out += '<circle cx="' + X(i) + '" cy="' + Y(s[0][i]) + '" r="3" fill="' + s[1] + '"/>'; break; }
-    });
-    // x labels + now
-    var mins = parseInt((data.now.match(/:(\d\d)$/) || [0, 0])[1], 10);
-    var nowX = padL + (n - 1 + mins / 60) * step, every = phone.matches || W < 500 ? 6 : 4;
-    ch.labels.forEach(function (l, i) {
-      if (i % every === 0 && (n - 1 - i) * step > 40) out += '<text x="' + X(i) + '" y="' + (H - 6) + '" text-anchor="middle">' + l + '\uc2dc</text>';
-    });
-    out += '<line x1="' + nowX + '" x2="' + nowX + '" y1="' + top + '" y2="' + by + '" stroke="' + t3 + '" stroke-opacity=".5"/>';
-    out += '<text x="' + Math.min(nowX + 4, W - 4) + '" y="' + (H - 6) + '" text-anchor="end" style="fill:var(--accent-text)">지금</text>';
-    box.innerHTML = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '">' + out + '</svg>';
-    $('legend').innerHTML = '<span><i style="--c:' + acc + '"></i>거실</span><span><i style="--c:' + t2 + '"></i>침실1</span><span><i class="dash" style="--c:' + t2 + '"></i>설정 온도</span><span><i class="box"></i>난방 kWh</span>';
-  }
-
-  function drawMini() {
-    var arr = data.energy.hourly_electric, mx = Math.max(0.1, Math.max.apply(null, arr.map(function (v) { return v || 0; }))), o = '';
-    var last = arr.length - 1;
-    arr.forEach(function (v, i) {
-      if (v == null) return;
-      var h = Math.max(1, 38 * v / mx);
-      o += '<rect x="' + (i * 8 + 1) + '" y="' + (40 - h) + '" width="6" height="' + h + '" fill="' + (i === last ? css('--accent') : css('--bar')) + '"/>';
-    });
-    $('mini').innerHTML = o;
-  }
+  // home-charts.js draws the temperature and electricity charts from this
+  function drawCharts() { window.dashData = data; window.dispatchEvent(new Event('dash-data')); }
 
   function load() {
     fetch('/api/dashboard', {cache: 'no-store'}).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }).then(function (d) {
@@ -739,8 +668,7 @@ svg text { font: 400 12px/16px "Pretendard Variable", Pretendard, system-ui, san
       $('conn').hidden = false; $('page').classList.add('ready');
     });
   }
-  var rt; window.addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(function () { if (data) drawCharts(); }, 120); });
-  phone.addEventListener('change', function () { renderLog(); if (data) drawCharts(); });
+  phone.addEventListener('change', function () { renderLog(); });
   setInterval(load, 60000); setInterval(tickAge, 10000);
   load();
 })();
@@ -750,5 +678,6 @@ svg text { font: 400 12px/16px "Pretendard Variable", Pretendard, system-ui, san
 <script defer src="/vendor/prop-types.min.js" onerror="var e=document.getElementById('air-island');if(e)e.innerHTML='<span class=&quot;dot bad&quot;></span>차트를 불러오지 못함'"></script>
 <script defer src="/vendor/Recharts.js" onerror="var e=document.getElementById('air-island');if(e)e.innerHTML='<span class=&quot;dot bad&quot;></span>차트를 불러오지 못함'"></script>
 <script defer src="/air-island.js" onerror="var e=document.getElementById('air-island');if(e)e.innerHTML='<span class=&quot;dot bad&quot;></span>차트를 불러오지 못함'"></script>
+<script defer src="/home-charts.js" onerror="document.getElementById('chart').textContent=document.getElementById('mini').textContent='차트를 불러오지 못함'"></script>
 </body>
 </html>

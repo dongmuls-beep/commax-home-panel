@@ -189,7 +189,7 @@
   function chartBase(props, series, max, refs) {
     const phone = props.narrow;
     return h(R.ResponsiveContainer, { width: '100%', height: phone ? PANEL_H_NARROW : PANEL_H },
-      h(R.LineChart, { data: props.rows, syncId: 'air', accessibilityLayer: true, margin: { top: 4, right: RIGHT, bottom: 0, left: 0 } },
+      h(R.LineChart, { data: props.rows, syncId: 'air', accessibilityLayer: true, margin: { top: 8, right: RIGHT, bottom: 8, left: 0 } },
         h(R.CartesianGrid, { vertical: false, stroke: 'var(--hair)' }),
         h(R.XAxis, { dataKey: 'i', hide: true }),
         h(R.YAxis, { width: LEFT, tick: { fontSize: 12, fill: 'var(--t3)' }, axisLine: false, tickLine: false, ticks: [0, max / 2, max], interval: 0, domain: [0, max], allowDecimals: false }),
@@ -214,7 +214,7 @@
     const max = Math.max(80, Math.ceil(maxOf(props.rows, ['pm_living', 'pm_bedroom']) / 10) * 10);
     const refs = [zone(35, max, 'z')].concat(PM_REF.map(function (v) { return refLine(v, null, 'r' + v, props.narrow); }));
     // keep the two end labels at least 14px apart (approximate pixel scale of the plot)
-    const ph = (props.narrow ? PANEL_H_NARROW : PANEL_H) - 4;
+    const ph = (props.narrow ? PANEL_H_NARROW : PANEL_H) - 16;
     const lv = li >= 0 ? props.rows[li].pm_living : null, bv = bi >= 0 ? props.rows[bi].pm_bedroom : null;
     let ldy = -6, bdy = -6;
     if (lv != null && bv != null && Math.abs(lv - bv) * ph / max < 14) {

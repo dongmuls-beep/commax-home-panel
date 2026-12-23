@@ -206,6 +206,7 @@ for _h, _n in ((6, 36), (24, 144), (72, 144)):
 # D-02 static whitelist
 assert s.static_lookup("/vendor/Recharts.js") == ("vendor/Recharts.js", "public, max-age=86400")
 assert s.static_lookup("/air-island.js") == ("air-island.js", "no-cache")
+assert s.static_lookup("/home-charts.js") == ("home-charts.js", "no-cache")
 assert all(s.static_lookup(x) is None for x in ("/vendor/../server.py", "/vendor/", "/server.py",
            "/vendor/%2e%2e/server.py", "//vendor/Recharts.js", "/mock.json"))
 

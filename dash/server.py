@@ -4,7 +4,7 @@ GET /            -> index.html
 GET /api/dashboard -> one JSON for the whole page (60 s cache)
 GET /api/air_chart?hours=6|24|72 -> air chart only (60 s cache)
 GET /healthz     -> ok
-GET /air-island.js, /vendor/<4 whitelisted js files> -> static (dict whitelist only)
+GET /air-island.js, /home-charts.js, /vendor/<4 whitelisted js files> -> static (dict whitelist only)
 POST /api/control -> allowlisted control (needs Content-Type json + X-Dash: 1)
 
 Read side only calls script.heat_slot (pure lookup), at most once per hour.
@@ -789,6 +789,7 @@ def air_chart_response(query):
 
 STATIC = {  # URL path -> (relative file, Cache-Control); the only source of served file paths
     "/air-island.js": ("air-island.js", "no-cache"),
+    "/home-charts.js": ("home-charts.js", "no-cache"),
     "/vendor/react.production.min.js": ("vendor/react.production.min.js", "public, max-age=86400"),
     "/vendor/react-dom.production.min.js": ("vendor/react-dom.production.min.js", "public, max-age=86400"),
     "/vendor/prop-types.min.js": ("vendor/prop-types.min.js", "public, max-age=86400"),

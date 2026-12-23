@@ -27,6 +27,7 @@ HA 없이 같은 화면을 보려면 `python dash/server.py --mock`을 실행하
 - **바깥 먼지 고려:** 바깥 PM2.5가 높으면 정기 환기와 먼지 때문에 켜는 환기를 막습니다. CO2가 높을 때는 환기합니다.
 - **켜 둔 환기 자동 끄기:** 월패드에서 켜고 잊은 환기는 공기가 깨끗하면 1시간 뒤 끕니다.
 - **시간대별 난방:** 기상, 외출, 귀가, 취침에 맞춰 설정 온도를 바꿉니다. 꺼 둔 방은 켜지 않습니다.
+- **AI 비서로 제어:** 쓰는 AI 비서에게 "거실 청소해줘", "내일부터 일요일까지 집 비워"라고 말해 제어합니다. [연결 방법](docs/ai-assistant.md)
 - **긴 외출 대비:** 외출 중 온도를 낮추고 돌아오기 전에 예열합니다. 실내가 너무 차가워지면 온도를 올립니다.
 - **원인이 남는 기록:** 언제 무엇이 바뀌었는지, 자동화인지 월패드인지 볼 수 있습니다. 1시간 단위 통계는 계속 보관합니다.
 - **실패 알림:** 명령이 반영되지 않거나 COMMAX 연결이 끊기면 텔레그램으로 알려줍니다.
@@ -49,7 +50,7 @@ HA 없이 같은 화면을 보려면 `python dash/server.py --mock`을 실행하
 
 | 경로 | 내용 |
 |---|---|
-| `docker-compose.yml` | Home Assistant, Mosquitto, 텔레그램 챗봇, 대시보드 |
+| `docker-compose.yml` | Home Assistant, Mosquitto, 텔레그램 챗봇, 대시보드, AI 비서 연결 |
 | `ha-config/packages/auto_vent.yaml` | CO2, PM2.5, 바깥 공기에 따른 환기와 기본 환기 |
 | `ha-config/packages/routines.yaml` | 겨울 난방 시간표, 외출 난방 |
 | `ha-config/packages/purifier.yaml` | LG 공기청정기 속도와 전원 |
@@ -57,7 +58,8 @@ HA 없이 같은 화면을 보려면 `python dash/server.py --mock`을 실행하
 | `ha-config/packages/phase2_data.yaml` | 검침 센서와 연결 끊김 감지 |
 | `ha-config/packages/telegram*.yaml` | 알림과 챗봇 연결 |
 | `dash/` | 웹 대시보드 (Python 표준 라이브러리만 사용) |
-| `relay/` | 텔레그램 문장을 허용 목록 안의 동작으로 바꾸는 챗봇 |
+| `relay/relay.py` | 텔레그램 문장을 허용 목록 안의 동작으로 바꾸는 챗봇 |
+| `relay/mcp_server.py` | AI 비서가 같은 동작을 부르는 MCP 서버 |
 | `patches/` | `commax_iot` 통합용 패치 (환기 수동 단계, 조명 밝기) |
 | `scripts/` | 제어 기록 저장, 기기 목록 익명화 |
 
@@ -76,6 +78,7 @@ HA 없이 같은 화면을 보려면 `python dash/server.py --mock`을 실행하
 6. HA 장기 토큰을 `~/.ha_token`에 저장하고 `chmod 600 ~/.ha_token`을 실행합니다.
 7. `bash scripts/control-log.sh`를 한 번 실행한 뒤 `docker compose up -d dash`로 대시보드를 켭니다. 기본 주소는 서버 안에서만 열리는 `127.0.0.1:8090`입니다. VPN 주소로 열려면 `.env`에 `DASH_BIND`를 적습니다.
 8. 챗봇을 쓰려면 `relay/relay.env.example`을 `relay.env`로 복사해 NVIDIA API 키를 넣고 `exaone-relay`를 켭니다.
+9. AI 비서로 제어하려면 [AI 비서 연결](docs/ai-assistant.md)을 따라 `ai-mcp`를 켭니다. 허용한 기기만 접속할 수 있습니다.
 
 없는 기기의 패키지 파일은 지우세요.
 
@@ -89,6 +92,7 @@ HA 없이 같은 화면을 보려면 `python dash/server.py --mock`을 실행하
 python dash/test_server.py
 pip install jinja2 pyyaml
 python tests/test_vent_level.py
+cd relay && python test_away.py && python test_mcp.py
 ```
 
 ## 라이선스

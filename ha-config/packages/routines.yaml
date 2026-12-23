@@ -107,6 +107,8 @@ automation:
       - {trigger: time, at: {entity_id: input_datetime.away_end, offset: "-04:00:00"}}
       - {trigger: time, at: {entity_id: input_datetime.away_end, offset: "-02:00:00"}}
       - {trigger: time, at: input_datetime.away_end}
+      # return time moved (relay away_change): preheat may already be due
+      - {trigger: state, entity_id: input_datetime.away_end}
       - {trigger: homeassistant, event: start}
       - {trigger: state, entity_id: input_boolean.away_armed}
     actions:

@@ -44,6 +44,7 @@ ATTR_KO = {"co2": "CO2(ppm)", "pm25": "거실 PM2.5", "pm25_bedroom": "침실 PM
 SYSTEM = ("너는 한 세대 집의 제어 도우미다. 짧은 한국어 평문으로 답한다(마크다운·별표 금지, 영어 상태값 금지). 도구에 없는 기기"
           "(가스 밸브, 도어락 등)는 제어할 수 없다고 답한다. 상태를 묻기 전에는 "
           "get_status를 부르지 않는다. 집을 비우는 기간 말을 들으면 away_draft로 시작·끝 시각만 넘긴다. "
+          "설정된 외출의 귀가 시각만 바꾸는 말(예: 3시간 늦어졌어, 하루 일찍 가)은 away_change: 늦거나 이른 만큼이면 delay_minutes(이르면 음수), 새 시각을 말하면 end. "
           "away_confirm은 사용자의 이번 메시지가 확인(예: 확인, 응)일 때만 부르고, away_draft와 같은 턴에서는 부르지 않는다. "
           "청소기 상태·배터리·오류·소모품을 물으면 vacuum_status를 부른다(일반 get_status 아님). "
           "청소기를 움직이는 말은 vacuum_action: 청소 시작/청소해=start, "
@@ -101,6 +102,12 @@ TOOLS = [
         "name": "away_draft", "description": "집을 비우는 기간 초안. LLM은 날짜만 넘긴다(형식 YYYY-MM-DD HH:MM, KST). 유형·온도는 코드가 정한다",
         "parameters": {"type": "object", "required": ["start", "end"], "properties": {
             "start": {"type": "string"}, "end": {"type": "string"}}}}},
+    {"type": "function", "function": {
+        "name": "away_change",
+        "description": "이미 설정된 부재의 귀가 시각 변경 초안. delay_minutes(늦으면 양수, 이르면 음수)와 end(YYYY-MM-DD HH:MM, KST) 중 하나만 넘긴다. "
+                       "away_confirm으로 확정해야 적용된다",
+        "parameters": {"type": "object", "properties": {
+            "delay_minutes": {"type": "integer"}, "end": {"type": "string"}}}}},
     {"type": "function", "function": {
         "name": "away_confirm", "description": "부재 초안 확정. 사용자 메시지가 확인일 때만",
         "parameters": {"type": "object", "properties": {}}}},
@@ -296,11 +303,62 @@ def away_confirm_logic(now, req_no, armed):
         if now > PENDING["expires"]:
             PENDING.clear()
             return None, "초안이 10분 지나 만료됨. 다시 말해 주세요"
-        if armed:
+        if p_change := PENDING.get("change"):
+            if not armed:
+                PENDING.clear()
+                return None, "부재가 이미 끝나 변경하지 않음"
+        if armed and not p_change:
             return None, "이미 부재가 설정되어 있음. 먼저 취소하세요"
         p = dict(PENDING)
         PENDING.clear()
         return p, "부재 설정 완료"
+
+
+def away_change_logic(delay, end_str, cur, now, req_no):
+    """Draft a new return time. cur = stored helpers: armed, start, end, phase, type."""
+    if not cur["armed"]:
+        return "설정된 부재가 없음. 먼저 기간을 말해 주세요"
+    if (delay is None) == (not end_str):
+        raise ValueError("늦어진 시간과 새 귀가 시각 중 하나만 필요함")
+    if not end_str:
+        end_str = (_kst(cur["end"]) + timedelta(minutes=int(delay))).strftime(FMT)
+    p = validate_away(cur["start"], end_str, now)
+    lead = timedelta(hours=4 if cur["type"] == "long" else 2)
+    # preheat already running: go back to away only if that saves real heating time
+    rewind = cur["phase"] == "preheat" and p["end"] - lead - now > timedelta(hours=6)
+    if cur["phase"] != "idle" and not rewind:
+        p["type"] = cur["type"]  # rooms are already set for this type
+    else:
+        p["type"] = "long" if p["end"] - _kst(cur["start"]) >= timedelta(hours=72) else "short"
+    with LOCK:
+        PENDING.clear()
+        PENDING.update(p, change=True, rewind=rewind, expires=now + timedelta(minutes=10), req=req_no)
+    note = ""
+    if cur["phase"] == "preheat":
+        note = " 예열을 멈추고 부재 난방으로 돌아감." if rewind else " 예열은 이미 시작돼 그대로 둠."
+    elif cur["phase"] == "away" and p["end"] - lead <= now:
+        note = " 확인하면 바로 예열 시작."
+    return (f"귀가 시각 변경 초안: {_fmt(_kst(cur['end']))} -> {_fmt(p['end'])}.{note} "
+            "10분 안에 '확인'이라고 보내세요.")
+
+
+def away_read():
+    s = {k: ha("GET", "/api/states/" + e)["state"] for k, e in (
+        ("armed", "input_boolean.away_armed"), ("start", "input_datetime.away_start"),
+        ("end", "input_datetime.away_end"), ("phase", "input_select.away_phase"), ("type", "input_select.away_type"))}
+    return {**s, "armed": s["armed"] == "on", "start": s["start"][:16], "end": s["end"][:16]}
+
+
+def away_apply_change(p):
+    """The engine re-runs on the away_end change, so away_end is written last."""
+    ha("POST", "/api/services/input_select/select_option",
+       {"entity_id": "input_select.away_type", "option": p["type"]})
+    if p["rewind"]:
+        ha("POST", "/api/services/input_select/select_option",
+           {"entity_id": "input_select.away_phase", "option": "idle"})
+    ha("POST", "/api/services/input_datetime/set_datetime",
+       {"entity_id": "input_datetime.away_end", "datetime": p["end"].strftime("%Y-%m-%d %H:%M:00")})
+    return f"귀가 시각 변경 완료: {_fmt(p['end'])}"
 
 
 def away_confirm(req_no):
@@ -308,6 +366,8 @@ def away_confirm(req_no):
     p, msg = away_confirm_logic(datetime.now(KST), req_no, armed)
     if p is None:
         return msg
+    if p.get("change"):
+        return away_apply_change(p)
     for e, k in (("start", "input_datetime.away_start"), ("end", "input_datetime.away_end")):
         ha("POST", "/api/services/input_datetime/set_datetime",
            {"entity_id": k, "datetime": p[e].strftime("%Y-%m-%d %H:%M:00")})
@@ -323,8 +383,9 @@ def away_confirm(req_no):
 def away_cancel():
     with LOCK:
         if PENDING:
+            change = PENDING.get("change")
             PENDING.clear()
-            return "초안 취소함"
+            return "변경 초안 취소함. 부재는 그대로임. 부재도 끝내려면 '부재 취소'를 한 번 더 보내세요" if change else "초안 취소함"
     if ha("GET", "/api/states/input_boolean.away_armed")["state"] == "on":
         ha("POST", "/api/services/input_boolean/turn_off", {"entity_id": "input_boolean.away_armed"})
         return "부재 취소, 난방 복귀 중(켜 둔 방은 다시 끔)"
@@ -876,6 +937,11 @@ def run_tool(name, a, req_no=0):
         try:
             return away_draft_logic(a.get("start"), a.get("end"), datetime.now(KST), req_no)
         except ValueError as e:
+            return f"초안 실패: {e}"
+    if name == "away_change":
+        try:
+            return away_change_logic(a.get("delay_minutes"), a.get("end"), away_read(), datetime.now(KST), req_no)
+        except (ValueError, TypeError, OverflowError) as e:
             return f"초안 실패: {e}"
     if name == "away_confirm":
         return away_confirm(req_no)

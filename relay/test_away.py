@@ -40,4 +40,41 @@ assert not r.PENDING
 r.away_draft_logic(f(NOW), e, NOW, 1)
 r.away_draft_logic(f(NOW), f(NOW + timedelta(days=4)), NOW, 1)  # overwrites
 assert r.PENDING["type"] == "long"
+r.PENDING.clear()
+
+# return time change
+cur = {"armed": True, "start": f(NOW - timedelta(hours=10)), "end": f(NOW + timedelta(hours=5)), "phase": "away", "type": "short"}
+
+
+def change(delay=None, end=None, **kw):
+    r.PENDING.clear()
+    out = r.away_change_logic(delay, end, {**cur, **kw}, NOW, 1)
+    return out, dict(r.PENDING)
+
+
+out, p = change(180)
+assert p["end"] == NOW + timedelta(hours=8) and p["change"] and "11-25(수) 19:30 -> 11-25(수) 22:30" in out
+assert change(end=f(NOW + timedelta(hours=9)))[1]["end"] == NOW + timedelta(hours=9)
+assert "바로 예열" in change(-240)[0]
+assert change(60 * 100)[1]["type"] == "short"                 # started: keep the running type
+assert change(60 * 100, phase="idle")[1]["type"] == "long"
+assert not change(180, phase="preheat")[1]["rewind"] and change(60 * 24, phase="preheat")[1]["rewind"]
+assert not change(60, armed=False)[1]
+for args in ((None, None), (60, f(s)), (-600, None), (60 * 24 * 40, None), ("x", None)):
+    try:
+        change(*args)
+        raise SystemExit(f"accepted {args}")
+    except ValueError:
+        assert not r.PENDING
+change(180)
+assert r.away_confirm_logic(NOW, 1, True)[0] is None  # same request
+assert r.away_confirm_logic(NOW, 2, True)[0]["change"]
+change(180)
+assert r.away_confirm_logic(NOW, 2, False)[0] is None and not r.PENDING  # away ended meanwhile
+change(180)
+assert "부재는 그대로" in r.away_cancel() and not r.PENDING
+sent = []
+r.ha = lambda m, path, body=None: sent.append((path, body))
+r.away_apply_change(change(60 * 24, phase="preheat")[1])
+assert [b["entity_id"].split(".")[1] for _, b in sent] == ["away_type", "away_phase", "away_end"]
 print("SELFTEST_OK")

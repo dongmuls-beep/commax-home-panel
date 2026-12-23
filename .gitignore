@@ -1,0 +1,12 @@
+.env
+*.token
+.ha_token
+relay/relay.env
+ha-config/*
+!ha-config/configuration.yaml
+!ha-config/secrets.example.yaml
+!ha-config/packages/
+!ha-config/dashboards/
+mosquitto/data/
+__pycache__/
+*.pyc

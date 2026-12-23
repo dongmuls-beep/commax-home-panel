@@ -1,0 +1,368 @@
+# Indoor air quality -> ventilation speed (fan.hwangi01). Needs patches/commax-fan-manual.patch.
+# Levels: CO2 >= 800 / 1000 / 1500 ppm -> 1 / 2 / 3. PM2.5 (15 min mean) > 35 -> 1 at most.
+# Step down 100 ppm / 5 ug below the line. A level must hold 20 min before the fan changes.
+# Base ventilation: level 1 for 30 min at about 10:00, 15:00 and 20:00, not while away
+# (windows open 20 min early to absorb the hold).
+# Outdoor PM2.5 > 35 (AirKorea): no base ventilation and no PM2.5 trigger; CO2 still ventilates.
+# Caps: night 23-07 max level 2; outdoor <= -10 C max level 1. Sensors missing: at most 1.
+# HA only touches the fan if it was off or HA started it (manual use wins).
+
+input_boolean:
+  vent_auto_enabled:
+    name: 공기질 환기 제어
+    icon: mdi:fan-auto
+  vent_auto_started:
+    name: 공기질 환기 가동 중
+    icon: mdi:robot
+
+sensor:
+  # AirKorea hourly value. Set stationName to the station nearest you. The API
+  # often times out: poll gently (72 calls a day) and let the statistics sensor
+  # below hold the last value for up to 3 h, then it goes unknown.
+  - platform: rest
+    name: outdoor pm25 raw
+    unique_id: p6_outdoor_pm25_raw
+    resource: https://apis.data.go.kr/B552584/ArpltnInforInqireSvc/getMsrstnAcctoRltmMesureDnsty
+    params:
+      serviceKey: !secret airkorea_key
+      returnType: json
+      stationName: 종로구
+      dataTerm: DAILY
+      numOfRows: "3"
+      ver: "1.3"
+    timeout: 30
+    scan_interval: 1200
+    device_class: pm25
+    unit_of_measurement: "μg/m³"
+    # newest numeric row, at most 3 h old ("-" = station check; hour can be 24:00)
+    value_template: >
+      {% set ns = namespace(v=none) %}
+      {% for i in value_json.response.body['items'] if ns.v is none and i.pm25Value | string | int(-1) >= 0 %}
+      {% set t = as_datetime(i.dataTime[:10] ~ ' 00:00:00') | as_local + timedelta(hours=i.dataTime[11:13] | int) %}
+      {% if now() - t < timedelta(hours=3) %}{% set ns.v = i.pm25Value | int %}{% endif %}
+      {% endfor %}
+      {{ ns.v }}
+  - platform: statistics
+    name: outdoor pm25
+    unique_id: p6_outdoor_pm25
+    entity_id: sensor.outdoor_pm25_raw
+    state_characteristic: average_step
+    sampling_size: 1
+    max_age: {hours: 3}
+    precision: 0
+  # 15 min time-weighted means: the wall pad sensor spikes for a few minutes
+  - platform: statistics
+    name: vent pm25 living 15m
+    unique_id: p6_vent_pm25_living_15m
+    entity_id: sensor.gonggijil_senseo01_pm2_5
+    state_characteristic: average_step
+    max_age: {minutes: 15}
+    keep_last_sample: true
+    precision: 1
+  - platform: statistics
+    name: vent pm25 bedroom 15m
+    unique_id: p6_vent_pm25_bedroom_15m
+    entity_id: sensor.cimsil_gonggiceongjeonggi_pm2_5
+    state_characteristic: average_step
+    max_age: {minutes: 15}
+    keep_last_sample: true
+    precision: 1
+
+template:
+  - sensor:
+      - name: 환기 단계
+        unique_id: p6_vent_level
+        default_entity_id: sensor.vent_level
+        icon: mdi:fan
+        state_class: measurement  # hourly mean kept forever (LTS)
+        # no delay here: every re-render restarts template delays
+        state: >
+          {% set c = 'sensor.gonggijil_senseo01_co2' %}
+          {# PM2.5: worst of wall pad (living) and LG purifier (bedroom), whichever report #}
+          {# means keep their last value, so also require the live source #}
+          {% set ns = namespace(l=[]) %}
+          {% for src, avg in [('sensor.gonggijil_senseo01_pm2_5', 'sensor.vent_pm25_living_15m'),
+                              ('sensor.cimsil_gonggiceongjeonggi_pm2_5', 'sensor.vent_pm25_bedroom_15m')]
+             if has_value(src) and has_value(avg) %}{% set ns.l = ns.l + [states(avg) | float] %}{% endfor %}
+          {% set pms = ns.l %}
+          {% set cur = this.state | int(0) %}
+          {% if not (has_value(c) and pms) %}
+            {{ [cur, 1] | min }}
+          {% else %}
+            {% set cv = states(c) | float %}
+            {% set dirty = states('sensor.outdoor_pm25') | float(0) > 35 %}
+            {% set pv = 0 if dirty else pms | max %}
+            {% macro lv(co2, pm) -%}
+              {{ 3 if co2 >= 1500 else 2 if co2 >= 1000 else 1 if co2 >= 800 or pm > 35 else 0 }}
+            {%- endmacro %}
+            {% set raw = lv(cv, pv) | int %}
+            {% set want = raw if raw >= cur else [raw, [cur, lv(cv + 100, pv + 5) | int] | min] | max %}
+            {% set t = state_attr('weather.jib', 'temperature') %}
+            {% set cap = 1 if (t is number and t <= -10) else 2 if (now().hour >= 23 or now().hour < 7) else 3 %}
+            {% set m = now().hour * 60 + now().minute %}
+            {% set base = 1 if (580 <= m < 610 or 880 <= m < 910 or 1180 <= m < 1210)
+                               and not dirty and not is_state('input_select.away_phase', 'away') else 0 %}
+            {{ [[want, base] | max, cap] | min }}
+          {% endif %}
+        attributes:
+          co2: "{{ states('sensor.gonggijil_senseo01_co2') }}"
+          pm25: "{{ states('sensor.vent_pm25_living_15m') }}"
+          pm25_bedroom: "{{ states('sensor.vent_pm25_bedroom_15m') }}"
+          # base window plus the 20 min hold after it: covers both alerts
+          base: >
+            {% set m = now().hour * 60 + now().minute %}
+            {{ (580 <= m < 635 or 880 <= m < 935 or 1180 <= m < 1235) and states('sensor.gonggijil_senseo01_co2') | float(0) < 800 }}
+          cap: >
+            {% set t = state_attr('weather.jib', 'temperature') %}
+            {{ '🥶 한파 상한 1단' if (t is number and t <= -10) else '🌙 밤 상한 2단' if (now().hour >= 23 or now().hour < 7) else '' }}
+      # Fan speed as a number (0 when off): hourly mean in LTS = how hard the
+      # unit ran, to compare with outdoor temp and heating kWh.
+      - name: 환기 풍량
+        unique_id: p6_vent_pct
+        default_entity_id: sensor.vent_pct
+        icon: mdi:fan
+        unit_of_measurement: "%"
+        state_class: measurement
+        state: "{{ state_attr('fan.hwangi01', 'percentage') | int(0) if is_state('fan.hwangi01', 'on') else 0 }}"
+        availability: "{{ has_value('fan.hwangi01') }}"
+
+automation:
+  # unique id kept from the old on-automation so the entity id
+  # automation.gonggijil_nabbeum_hwangi_kyeogi stays the same
+  - id: p6_vent_auto_on
+    alias: 공기질 → 환기 단계 조절
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: sensor.vent_level
+        not_to: [unknown, unavailable]
+        for: "00:20:00"
+      - trigger: state
+        entity_id: input_boolean.vent_auto_enabled
+    variables:
+      lvl: >
+        {{ states('sensor.vent_level') | int(0)
+           if is_state('input_boolean.vent_auto_enabled', 'on') else 0 }}
+      # integration maps percent with ceil(p / 33.3): 67 lands on speed 3,
+      # so send 66; it reports speed 2 back as 67
+      pct: "{{ [0, 33, 66, 100][lvl] }}"
+      want: "{{ [0, 33, 67, 100][lvl] }}"
+    actions:
+      - choose:
+          - conditions: "{{ lvl == 0 }}"
+            sequence:
+              - condition: state
+                entity_id: input_boolean.vent_auto_started
+                state: "on"
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.vent_auto_started
+              # fan commands go through script.commax_cmd via script.turn_on
+              # (non-blocking: a restart of this automation must not cancel the
+              # queue entry and break the 30 s spacing). Nothing is sent, and
+              # no alert, when the fan is already off.
+              - if: "{{ not is_state('fan.hwangi01', 'off') }}"
+                then:
+                  - action: telegram_bot.send_message
+                    continue_on_error: true
+                    data:
+                      entity_id: notify.telegram_owner
+                      # silent 23-07 and for base ventilation
+                      disable_notification: "{{ now().hour >= 23 or now().hour < 7 or is_state_attr('sensor.vent_level', 'base', true) }}"
+                      title: "💨 {{ '정기 ' if is_state_attr('sensor.vent_level', 'base', true) else '' }}환기 끔"
+                      message: >
+                        {{ 'CO2 ' ~ state_attr('sensor.vent_level', 'co2') ~ ' ppm, PM2.5(15분 평균) 거실 ' ~ state_attr('sensor.vent_level', 'pm25') ~ ' / 침실 ' ~ state_attr('sensor.vent_level', 'pm25_bedroom') ~ '. 자동 제어 ' ~ ('켜짐' if is_state('input_boolean.vent_auto_enabled', 'on') else '꺼짐') ~ '.' }}
+                  # judge by the cloud value after two polls (90 s each), retry once
+                  - repeat:
+                      sequence:
+                        - action: script.turn_on
+                          target:
+                            entity_id: script.commax_cmd
+                          data:
+                            variables:
+                              cmd_action: fan.turn_off
+                              target_entity: fan.hwangi01
+                        - wait_template: "{{ is_state('script.commax_cmd', 'off') }}"
+                          timeout: "00:10:00"
+                          continue_on_timeout: true
+                        - delay: "00:03:00"
+                      until: "{{ is_state('fan.hwangi01', 'off') or repeat.index >= 2 }}"
+              - if: "{{ not is_state('fan.hwangi01', 'off') }}"
+                then:
+                  - action: persistent_notification.create
+                    data:
+                      notification_id: vent_auto_mismatch
+                      title: 환기 확인 필요
+                      message: >
+                        공기질이 회복되어 환기를 두 번 껐지만 환기 상태가
+                        {{ {'heat': '난방', 'off': '꺼짐', 'on': '켜짐', 'manual': '수동', 'auto': '자동', 'unavailable': '연결 끊김'}[states('fan.hwangi01')] | default(states('fan.hwangi01')) }}입니다.
+        default:
+          - condition: or
+            conditions:
+              - condition: state
+                entity_id: input_boolean.vent_auto_started
+                state: "on"
+              - condition: state
+                entity_id: fan.hwangi01
+                state: "off"
+          # already at the target state: send nothing, no alert
+          - condition: template
+            value_template: >
+              {{ not (is_state('fan.hwangi01', 'on')
+                      and is_state_attr('fan.hwangi01', 'preset_mode', 'manual')
+                      and state_attr('fan.hwangi01', 'percentage') | int(0) == want) }}
+          - action: input_boolean.turn_on
+            target:
+              entity_id: input_boolean.vent_auto_started
+          # Wall pad ignores speed commands for up to ~105 s after power-on
+          # and later changes take 30 s+.
+          # From off: start at 100, wait 2 min, then send the target speed.
+          # The notification goes out once, right before the first fan command.
+          - action: telegram_bot.send_message
+            continue_on_error: true
+            data:
+              entity_id: notify.telegram_owner
+              # silent 23-07 and for base ventilation
+              disable_notification: "{{ now().hour >= 23 or now().hour < 7 or is_state_attr('sensor.vent_level', 'base', true) }}"
+              title: "💨 {{ '정기 ' if is_state_attr('sensor.vent_level', 'base', true) else '' }}환기 {{ lvl }}단계 → {{ pct }}%"
+              message: >
+                {{ 'CO2 ' ~ state_attr('sensor.vent_level', 'co2') ~ ' ppm, PM2.5(15분 평균) 거실 ' ~ state_attr('sensor.vent_level', 'pm25') ~ ' / 침실 ' ~ state_attr('sensor.vent_level', 'pm25_bedroom') ~ '. 자동 제어 ' ~ ('켜짐' if is_state('input_boolean.vent_auto_enabled', 'on') else '꺼짐') ~ '.' ~ (' ' ~ state_attr('sensor.vent_level', 'cap') if state_attr('sensor.vent_level', 'cap') else '') }}
+          - if: "{{ is_state('fan.hwangi01', 'off') and lvl < 3 }}"
+            then:
+              - action: script.turn_on
+                target:
+                  entity_id: script.commax_cmd
+                data:
+                  variables:
+                    cmd_action: fan.set_percentage
+                    target_entity: fan.hwangi01
+                    service_data:
+                      percentage: "{{ 66 if now().hour >= 23 or now().hour < 7 else 100 }}"
+              - wait_template: "{{ is_state('script.commax_cmd', 'off') }}"
+                timeout: "00:10:00"
+                continue_on_timeout: true
+              - delay: "00:02:00"
+          - repeat:
+              sequence:
+                - action: script.turn_on
+                  target:
+                    entity_id: script.commax_cmd
+                  data:
+                    variables:
+                      cmd_action: fan.set_percentage
+                      target_entity: fan.hwangi01
+                      service_data:
+                        percentage: "{{ pct }}"
+                - wait_template: "{{ is_state('script.commax_cmd', 'off') }}"
+                  timeout: "00:10:00"
+                  continue_on_timeout: true
+                - delay: "00:03:00"
+              until: >
+                {{ (is_state('fan.hwangi01', 'on')
+                    and is_state_attr('fan.hwangi01', 'preset_mode', 'manual')
+                    and state_attr('fan.hwangi01', 'percentage') | int(0) == want)
+                   or repeat.index >= 2 }}
+          - if: >
+              {{ not (is_state('fan.hwangi01', 'on')
+                 and is_state_attr('fan.hwangi01', 'preset_mode', 'manual')
+                 and state_attr('fan.hwangi01', 'percentage') | int(0) == want) }}
+            then:
+              - if: "{{ is_state('fan.hwangi01', 'off') }}"
+                then:
+                  - action: input_boolean.turn_off
+                    target:
+                      entity_id: input_boolean.vent_auto_started
+              - action: persistent_notification.create
+                data:
+                  notification_id: vent_auto_mismatch
+                  title: 환기 확인 필요
+                  message: >
+                    공기질 {{ lvl }}단계(CO2 {{ states('sensor.gonggijil_senseo01_co2') }} ppm,
+                    PM2.5 거실 {{ states('sensor.gonggijil_senseo01_pm2_5') }} / 침실 {{ states('sensor.cimsil_gonggiceongjeonggi_pm2_5') }})로 수동 {{ pct }}%를
+                    두 번 보냈지만 환기 상태가 {{ {'heat': '난방', 'off': '꺼짐', 'on': '켜짐', 'manual': '수동', 'auto': '자동', 'unavailable': '연결 끊김'}[states('fan.hwangi01')] | default(states('fan.hwangi01')) }}
+                    ({{ {'heat': '난방', 'off': '꺼짐', 'on': '켜짐', 'manual': '수동', 'auto': '자동', 'unavailable': '연결 끊김'}[state_attr('fan.hwangi01', 'preset_mode')] | default(state_attr('fan.hwangi01', 'preset_mode')) }},
+                    {{ state_attr('fan.hwangi01', 'percentage') }}%)입니다.
+
+  # Manual off (wall pad / app / HA) while HA-run: give control back.
+  - id: p6_vent_manual_off
+    alias: 환기 수동 끔 → 자동 가동 해제
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: fan.hwangi01
+        to: "off"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.vent_auto_started
+        state: "on"
+      # not our own command being reverted by the cloud value
+      - condition: state
+        entity_id: automation.gonggijil_nabbeum_hwangi_kyeogi
+        attribute: current
+        state: 0
+    actions:
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.vent_auto_started
+
+  # Fan turned on outside HA (wall pad / app) while the air is clean: HA never
+  # touches it above. After 1 h of fan on
+  # AND level 0, turn it off. Manual use still gets 1 h.
+  # ponytail: for: timers reset on HA restart; fine for a 1 h idle rule.
+  - id: p6_vent_external_idle_off
+    alias: 밖에서 켠 환기 1시간 → 끔
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: fan.hwangi01
+        to: "on"
+        for: "01:00:00"
+      - trigger: state
+        entity_id: sensor.vent_level
+        to: "0"
+        for: "01:00:00"
+    conditions:
+      - condition: state
+        entity_id: fan.hwangi01
+        state: "on"
+        for: "01:00:00"
+      - condition: state
+        entity_id: sensor.vent_level
+        state: "0"
+        for: "01:00:00"
+      - condition: state
+        entity_id: input_boolean.vent_auto_started
+        state: "off"
+      - condition: state
+        entity_id: input_boolean.vent_auto_enabled
+        state: "on"
+    actions:
+      - action: telegram_bot.send_message
+        continue_on_error: true
+        data:
+          entity_id: notify.telegram_owner
+          disable_notification: "{{ now().hour >= 23 or now().hour < 7 }}"
+          title: "💨 환기 끔"
+          message: >
+            {{ '밖에서 켠 환기가 1시간 넘게 돌았는데 공기가 깨끗해서 끔. CO2 ' ~ state_attr('sensor.vent_level', 'co2') ~ ' ppm, PM2.5(15분 평균) 거실 ' ~ state_attr('sensor.vent_level', 'pm25') ~ ' / 침실 ' ~ state_attr('sensor.vent_level', 'pm25_bedroom') ~ '.' }}
+      - repeat:
+          sequence:
+            - action: script.turn_on
+              target:
+                entity_id: script.commax_cmd
+              data:
+                variables:
+                  cmd_action: fan.turn_off
+                  target_entity: fan.hwangi01
+            - wait_template: "{{ is_state('script.commax_cmd', 'off') }}"
+              timeout: "00:10:00"
+              continue_on_timeout: true
+            - delay: "00:03:00"
+          until: "{{ is_state('fan.hwangi01', 'off') or repeat.index >= 2 }}"
+      - if: "{{ not is_state('fan.hwangi01', 'off') }}"
+        then:
+          - action: persistent_notification.create
+            data:
+              notification_id: vent_auto_mismatch
+              title: 환기 확인 필요
+              message: 밖에서 켠 환기를 공기가 깨끗해서 두 번 껐지만 아직 꺼지지 않았습니다.

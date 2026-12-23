@@ -1,0 +1,58 @@
+# Home Assistant + Mosquitto. 공유기 포트포워딩은 하지 않는다.
+services:
+  homeassistant:
+    # 업데이트 절차: 릴리스 노트 breaking changes 확인 -> 사용자 승인 -> HA 백업 -> 태그 변경 -> docker compose pull && docker compose up -d
+    image: ghcr.io/home-assistant/home-assistant:2026.12.3
+    container_name: homeassistant
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Seoul
+    volumes:
+      - ./ha-config:/config
+      - /etc/localtime:/etc/localtime:ro
+    ports:
+      - "8123:8123"
+    depends_on:
+      - mosquitto
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: mosquitto
+    restart: unless-stopped
+    volumes:
+      - ./mosquitto/config:/mosquitto/config
+      - ./mosquitto/data:/mosquitto/data
+    # shortcut: 호스트에 포트를 열지 않고 HA 컨테이너에서만 접근.
+
+  # 텔레그램 대화 -> EXAONE -> 허용 목록 기기 제어. 포트를 호스트에 열지 않고 HA 컨테이너에서만 접근한다.
+  exaone-relay:
+    image: python:3.14-slim
+    container_name: exaone-relay
+    restart: unless-stopped
+    working_dir: /app
+    command: python -u relay.py
+    env_file: ./relay/relay.env
+    environment:
+      TZ: Asia/Seoul
+    volumes:
+      - ./relay:/app:ro
+      # shortcut: 관리자 토큰을 그대로 쓴다. 허용 목록은 relay.py 코드로 제한. 전용 장기 토큰으로 교체할 때 이 줄만 바꾼다.
+      - ${HOME}/.ha_token:/run/ha_token:ro
+
+  # 집 현황 대시보드. 기본은 서버 안에서만 열리고, DASH_BIND로 VPN 주소에만 바인딩해 LAN·공개망에서는 닿지 않게 한다.
+  dash:
+    image: python:3.14-slim
+    container_name: dash
+    restart: unless-stopped
+    working_dir: /app
+    command: python -u server.py
+    environment:
+      TZ: Asia/Seoul
+      HA_URL: http://homeassistant:8123
+    volumes:
+      - ./dash:/app:ro
+      # shortcut: relay와 같은 관리자 토큰(읽기만 한다). 전용 토큰으로 바꿀 때 이 줄만 바꾼다.
+      - ${HOME}/.ha_token:/run/ha_token:ro
+      - ./ha-config/control-logs/control.db:/data/control.db:ro
+    ports:
+      - "${DASH_BIND:-127.0.0.1}:8090:8090"  # DASH_BIND = 서버 Tailscale 주소, ~/homeassistant/.env (git 밖)

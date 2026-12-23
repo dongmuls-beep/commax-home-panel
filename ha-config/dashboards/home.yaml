@@ -1,0 +1,615 @@
+# 집 현황 대시보드 (Phase 4). 내장 카드만 사용, 조회 전용(탭은 more-info).
+# 배포 경로: ~/homeassistant/ha-config/dashboards/home.yaml. custom 카드와 resources 금지.
+title: 집 현황
+views:
+  - title: 현황
+    path: now
+    type: sections
+    max_columns: 4
+    sections:
+      - type: grid
+        column_span: 4
+        cards:
+          - type: heading
+            heading: 연동 상태
+          - type: markdown
+            grid_options: {columns: full}
+            content: >-
+              {%- set ids = integration_entities('commax_iot') -%}
+              {%- set ns = namespace(stale=[], n=0, newest=99999) -%}
+              {%- for s in states if s.entity_id in ids -%}
+              {%- set age = (now() - s.last_reported).total_seconds() -%}
+              {%- set ns.n = ns.n + 1 -%}
+              {%- if age < ns.newest %}{% set ns.newest = age %}{% endif -%}
+              {%- if age > 450 or s.state in ['unavailable', 'unknown'] -%}
+              {%- set ns.stale = ns.stale + [s.name ~ ' (' ~ (age // 60) | int ~ '분 전)'] -%}
+              {%- endif -%}
+              {%- endfor -%}
+              {%- if ns.n == 0 -%}
+              <ha-alert alert-type="error">COMMAX 엔티티 없음(통합 미로드)</ha-alert>
+              {%- elif ns.stale -%}
+              <ha-alert alert-type="warning">오래된 값 {{ ns.stale | count }}개(7.5분 이상 미수신)</ha-alert>
+              {{ ns.stale | join(', ') }}
+              {%- else -%}
+              <ha-alert alert-type="success">전체 {{ ns.n }}개 정상 · 마지막 수신 {{ (ns.newest // 60) | int }}분 이내</ha-alert>
+              {%- endif -%}
+          - type: tile
+            entity: binary_sensor.commax_down
+            name: COMMAX 연동 이상
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+      - type: grid
+        column_span: 4
+        cards:
+          - type: heading
+            heading: 사용량 — 오늘 · 이번 달 · 지난달
+          - type: heading
+            heading: 전기 (kWh)
+            heading_style: subtitle
+          - type: statistic
+            entity: sensor.electric_energy
+            name: 오늘
+            stat_type: change
+            period: {calendar: {period: day}}
+            grid_options: {columns: 4}
+          - type: statistic
+            entity: sensor.electric_energy
+            name: 이번 달
+            stat_type: change
+            period: {calendar: {period: month}}
+            grid_options: {columns: 4}
+          - type: statistic
+            entity: sensor.electric_energy
+            name: 지난달
+            stat_type: change
+            period: {calendar: {period: month, offset: -1}}
+            grid_options: {columns: 4}
+          - type: heading
+            heading: 난방 (kWh)
+            heading_style: subtitle
+          - type: statistic
+            entity: sensor.heating_energy
+            name: 오늘
+            stat_type: change
+            period: {calendar: {period: day}}
+            grid_options: {columns: 4}
+          - type: statistic
+            entity: sensor.heating_energy
+            name: 이번 달
+            stat_type: change
+            period: {calendar: {period: month}}
+            grid_options: {columns: 4}
+          - type: statistic
+            entity: sensor.heating_energy
+            name: 지난달
+            stat_type: change
+            period: {calendar: {period: month, offset: -1}}
+            grid_options: {columns: 4}
+          - type: heading
+            heading: 수도 (m³)
+            heading_style: subtitle
+          - type: statistic
+            entity: sensor.water_volume
+            name: 오늘
+            stat_type: change
+            period: {calendar: {period: day}}
+            grid_options: {columns: 4}
+          - type: statistic
+            entity: sensor.water_volume
+            name: 이번 달
+            stat_type: change
+            period: {calendar: {period: month}}
+            grid_options: {columns: 4}
+          - type: statistic
+            entity: sensor.water_volume
+            name: 지난달
+            stat_type: change
+            period: {calendar: {period: month, offset: -1}}
+            grid_options: {columns: 4}
+          - type: heading
+            heading: 온수 (m³)
+            heading_style: subtitle
+          - type: statistic
+            entity: sensor.warm_water_volume
+            name: 오늘
+            stat_type: change
+            period: {calendar: {period: day}}
+            grid_options: {columns: 4}
+          - type: statistic
+            entity: sensor.warm_water_volume
+            name: 이번 달
+            stat_type: change
+            period: {calendar: {period: month}}
+            grid_options: {columns: 4}
+          - type: statistic
+            entity: sensor.warm_water_volume
+            name: 지난달
+            stat_type: change
+            period: {calendar: {period: month, offset: -1}}
+            grid_options: {columns: 4}
+          - type: heading
+            heading: 가스 (m³)
+            heading_style: subtitle
+          - type: statistic
+            entity: sensor.gas_volume
+            name: 오늘
+            stat_type: change
+            period: {calendar: {period: day}}
+            grid_options: {columns: 4}
+          - type: statistic
+            entity: sensor.gas_volume
+            name: 이번 달
+            stat_type: change
+            period: {calendar: {period: month}}
+            grid_options: {columns: 4}
+          - type: statistic
+            entity: sensor.gas_volume
+            name: 지난달
+            stat_type: change
+            period: {calendar: {period: month, offset: -1}}
+            grid_options: {columns: 4}
+          - type: tile
+            entity: sensor.water_flow
+            name: 수도 유량 (m³/h)
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: tile
+            entity: sensor.warm_water_flow
+            name: 온수 유량 (m³/h)
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: tile
+            entity: sensor.gas_flow
+            name: 가스 유량 (m³/h)
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: markdown
+            grid_options: {columns: full}
+            content: >-
+              지난달 값이 ?이면 그 달 데이터가 없다는 뜻이다. 수도·온수·가스는 순간 유량(m³/h)을 시간 적분한 값이다. 90초 폴링이라 짧은 사용은 빠져 실제보다 작게 나온다.
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: 난방
+          - type: tile
+            entity: input_boolean.heat_schedule_enabled
+            name: 겨울 난방 시간표 (11~3월, 거실·안방)
+            state_content: [state, last_changed]
+            tap_action: {action: toggle}
+          - type: tile
+            entity: input_select.away_phase
+            name: 부재 난방
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: tile
+            entity: input_datetime.away_end
+            name: 부재 끝(귀가)
+            tap_action: {action: more-info}
+          - type: tile
+            entity: climate.geosil
+            name: 거실
+            state_content: [state, current_temperature, temperature, last_changed]
+            tap_action: {action: more-info}
+            icon_tap_action: {action: more-info}
+          - type: tile
+            entity: climate.cimsil1
+            name: 침실1
+            state_content: [state, current_temperature, temperature, last_changed]
+            tap_action: {action: more-info}
+            icon_tap_action: {action: more-info}
+          - type: tile
+            entity: climate.cimsil2
+            name: 침실2
+            state_content: [state, current_temperature, temperature, last_changed]
+            tap_action: {action: more-info}
+            icon_tap_action: {action: more-info}
+          - type: tile
+            entity: climate.cimsil3
+            name: 침실3
+            state_content: [state, current_temperature, temperature, last_changed]
+            tap_action: {action: more-info}
+            icon_tap_action: {action: more-info}
+          - type: tile
+            entity: sensor.geosil_temperature
+            name: 거실 온도
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: tile
+            entity: sensor.cimsil1_temperature
+            name: 침실1 온도
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: tile
+            entity: sensor.cimsil2_temperature
+            name: 침실2 온도
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: tile
+            entity: sensor.cimsil3_temperature
+            name: 침실3 온도
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: tile
+            entity: sensor.seumateu_miteoring01_heating_power
+            name: 난방 순간 전력
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: statistics-graph
+            title: 설정·현재 온도 (°C, 1시간 평균)
+            entities:
+              - sensor.geosil_setpoint
+              - sensor.cimsil1_setpoint
+              - sensor.cimsil2_setpoint
+              - sensor.cimsil3_setpoint
+              - sensor.geosil_temperature
+              - sensor.cimsil1_temperature
+              - sensor.cimsil2_temperature
+              - sensor.cimsil3_temperature
+            period: hour
+            days_to_show: 7
+            stat_types: [mean]
+            chart_type: line
+            grid_options: {columns: full}
+      - type: grid
+        cards:
+          - type: heading
+            heading: 청소기
+          - type: tile
+            entity: vacuum.canggobang_ggalggeumi
+            name: 청소기 (월·목 13:00 물걸레)
+            state_content: [state, last_changed]
+            features:
+              - type: vacuum-commands
+                commands: [start_pause, return_home]
+          - type: tile
+            entity: sensor.canggobang_ggalggeumi_battery
+            name: 배터리
+          - type: tile
+            entity: sensor.canggobang_ggalggeumi_station_state
+            name: 스테이션
+          - type: tile
+            entity: select.ggalggeumi_work_mode
+            name: 작업 모드
+            tap_action: {action: more-info}
+          - type: tile
+            entity: sensor.canggobang_ggalggeumi_area_cleaned
+            name: 최근 청소 면적
+          - type: tile
+            entity: sensor.canggobang_ggalggeumi_cleaning_duration
+            name: 최근 청소 시간
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: 공기질·온습도
+          - type: tile
+            entity: sensor.gonggijil_senseo01_co2
+            name: CO2
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: tile
+            entity: sensor.gonggijil_senseo01_pm2_5
+            name: PM2.5
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: tile
+            entity: sensor.outdoor_pm25
+            name: 바깥 PM2.5
+            tap_action: {action: more-info}
+          - type: tile
+            entity: sensor.on_seubdo_senseo01_humidity
+            name: 습도
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: tile
+            entity: sensor.on_seubdo_senseo01_temperature
+            name: 실내 온도
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: tile
+            entity: input_boolean.vent_auto_enabled
+            name: 공기질 환기 제어
+            state_content: [state, last_changed]
+            tap_action: {action: toggle}
+          - type: tile
+            entity: sensor.vent_level
+            name: 환기 단계 (0 꺼짐 ~ 3 강)
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: tile
+            entity: input_boolean.purifier_ctrl_enabled
+            name: 공기청정기 제어 (낮 PM2.5 단계, 23~07시 약)
+            state_content: [state, last_changed]
+            tap_action: {action: toggle}
+          - type: tile
+            entity: select.cimsil_gonggiceongjeonggi_speed
+            name: 공기청정기 속도
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: history-graph
+            title: 공기질 24시간
+            hours_to_show: 24
+            entities:
+              - sensor.gonggijil_senseo01_co2
+              - sensor.gonggijil_senseo01_pm2_5
+              - entity: sensor.cimsil_gonggiceongjeonggi_pm2_5
+                name: 침실 PM2.5 (LG 공기청정기)
+            grid_options: {columns: full}
+          - type: statistics-graph
+            title: CO2 (ppm)
+            entities:
+              - sensor.gonggijil_senseo01_co2
+            period: hour
+            days_to_show: 7
+            stat_types: [mean, min, max]
+            chart_type: line
+            grid_options: {columns: full}
+          - type: statistics-graph
+            title: PM2.5 (μg/m³)
+            entities:
+              - sensor.gonggijil_senseo01_pm2_5
+            period: hour
+            days_to_show: 7
+            stat_types: [mean, min, max]
+            chart_type: line
+            grid_options: {columns: full}
+          - type: statistics-graph
+            title: 습도 (%)
+            entities:
+              - sensor.on_seubdo_senseo01_humidity
+            period: hour
+            days_to_show: 7
+            stat_types: [mean, min, max]
+            chart_type: line
+            grid_options: {columns: full}
+          - type: statistics-graph
+            title: 실내 온도 (°C)
+            entities:
+              - sensor.on_seubdo_senseo01_temperature
+            period: hour
+            days_to_show: 7
+            stat_types: [mean, min, max]
+            chart_type: line
+            grid_options: {columns: full}
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: 조명·콘센트·환기
+          - type: tile
+            entity: switch.geosildeung
+            name: 거실등
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+            icon_tap_action: {action: more-info}
+          - type: tile
+            entity: number.geosil_geosildeung_balggi
+            name: 거실등 밝기
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+            features:
+              - type: numeric-input
+                style: slider
+          - type: tile
+            entity: switch.tongrodeung
+            name: 통로등
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+            icon_tap_action: {action: more-info}
+          - type: tile
+            entity: switch.cimsil1_light_1
+            name: 침실1 조명 1
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+            icon_tap_action: {action: more-info}
+          - type: tile
+            entity: switch.cimsil1_light_2
+            name: 침실1 조명 2
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+            icon_tap_action: {action: more-info}
+          - type: tile
+            entity: switch.cimsil1_outlet_1
+            name: 침실1 콘센트 1
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+            icon_tap_action: {action: more-info}
+          - type: tile
+            entity: switch.cimsil1_outlet_2
+            name: 침실1 콘센트 2
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+            icon_tap_action: {action: more-info}
+          - type: tile
+            entity: switch.daegi_jeonryeog03
+            name: 대기 전력03
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+            icon_tap_action: {action: more-info}
+          - type: tile
+            entity: switch.daegi_jeonryeog04
+            name: 대기 전력04
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+            icon_tap_action: {action: more-info}
+          - type: tile
+            entity: switch.daegi_jeonryeog05
+            name: 대기 전력05
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+            icon_tap_action: {action: more-info}
+          - type: tile
+            entity: switch.daegi_jeonryeog06
+            name: 대기 전력06
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+            icon_tap_action: {action: more-info}
+          - type: tile
+            entity: switch.daegi_jeonryeog07
+            name: 대기 전력07
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+            icon_tap_action: {action: more-info}
+          - type: tile
+            entity: switch.geosil1
+            name: 거실1
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+            icon_tap_action: {action: more-info}
+          - type: tile
+            entity: switch.geosil2
+            name: 거실2
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+            icon_tap_action: {action: more-info}
+          - type: tile
+            entity: fan.hwangi01
+            name: 환기01
+            state_content: [state, preset_mode, percentage, last_changed]
+            tap_action: {action: more-info}
+            icon_tap_action: {action: more-info}
+          - type: tile
+            entity: sensor.daegi_jeonryeog03_power
+            name: 대기 전력03 W
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: tile
+            entity: sensor.daegi_jeonryeog04_power
+            name: 대기 전력04 W
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: tile
+            entity: sensor.daegi_jeonryeog05_power
+            name: 대기 전력05 W
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: tile
+            entity: sensor.daegi_jeonryeog06_power
+            name: 대기 전력06 W
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: tile
+            entity: sensor.daegi_jeonryeog07_power
+            name: 대기 전력07 W
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: tile
+            entity: sensor.geosil1_power
+            name: 거실1 W
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: tile
+            entity: sensor.geosil2_power
+            name: 거실2 W
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: tile
+            entity: sensor.cimsil1_outlet_1_power
+            name: 침실1 콘센트 1 W
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: tile
+            entity: sensor.cimsil1_outlet_2_power
+            name: 침실1 콘센트 2 W
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: tile
+            entity: sensor.seumateu_miteoring01_electric_power
+            name: 전체 전력
+            state_content: [state, last_changed]
+            tap_action: {action: more-info}
+          - type: statistics-graph
+            title: 대기 전력 콘센트 (W, 1시간 평균)
+            entities:
+              - sensor.daegi_jeonryeog03_power
+              - sensor.daegi_jeonryeog04_power
+              - sensor.daegi_jeonryeog05_power
+              - sensor.daegi_jeonryeog06_power
+              - sensor.daegi_jeonryeog07_power
+              - sensor.geosil1_power
+              - sensor.geosil2_power
+              - sensor.cimsil1_outlet_1_power
+              - sensor.cimsil1_outlet_2_power
+            period: hour
+            days_to_show: 7
+            stat_types: [mean]
+            chart_type: line
+            grid_options: {columns: full}
+          - type: statistics-graph
+            title: 전체 전력 (W, 1시간 평균)
+            entities:
+              - sensor.seumateu_miteoring01_electric_power
+            period: hour
+            days_to_show: 7
+            stat_types: [mean]
+            chart_type: line
+            grid_options: {columns: full}
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: 사용량 이력
+          - type: statistics-graph
+            title: 1시간 사용량 (kWh)
+            entities:
+              - sensor.electric_energy
+              - sensor.heating_energy
+            period: hour
+            days_to_show: 2
+            stat_types: [change]
+            chart_type: bar
+            grid_options: {columns: full}
+          - type: statistics-graph
+            title: 일별 사용량 (kWh)
+            entities:
+              - sensor.electric_energy
+              - sensor.heating_energy
+            period: day
+            days_to_show: 31
+            stat_types: [change]
+            chart_type: bar
+            grid_options: {columns: full}
+          - type: statistics-graph
+            title: 월별 사용량 (kWh)
+            entities:
+              - sensor.electric_energy
+              - sensor.heating_energy
+            period: month
+            days_to_show: 400
+            stat_types: [change]
+            chart_type: bar
+            grid_options: {columns: full}
+          - type: statistics-graph
+            title: 1시간 사용량 (m³)
+            entities:
+              - sensor.water_volume
+              - sensor.warm_water_volume
+              - sensor.gas_volume
+            period: hour
+            days_to_show: 2
+            stat_types: [change]
+            chart_type: bar
+            grid_options: {columns: full}
+          - type: statistics-graph
+            title: 일별 사용량 (m³)
+            entities:
+              - sensor.water_volume
+              - sensor.warm_water_volume
+              - sensor.gas_volume
+            period: day
+            days_to_show: 31
+            stat_types: [change]
+            chart_type: bar
+            grid_options: {columns: full}
+          - type: statistics-graph
+            title: 월별 사용량 (m³)
+            entities:
+              - sensor.water_volume
+              - sensor.warm_water_volume
+              - sensor.gas_volume
+            period: month
+            days_to_show: 400
+            stat_types: [change]
+            chart_type: bar
+            grid_options: {columns: full}

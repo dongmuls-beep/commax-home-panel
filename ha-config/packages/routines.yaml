@@ -1,0 +1,417 @@
+# Routines
+# "침실1 조명" = both cimsil1_light_* (names provisional until 02-06 check).
+# ponytail: Mon-Fri only, public holidays not skipped; add workday integration if needed.
+
+automation:
+  - id: r_weekday_bedroom_light_on
+    alias: 평일 08:30 안방 불 켜기
+    mode: single
+    triggers:
+      - trigger: time
+        at: "08:30:00"
+    conditions:
+      - condition: time
+        weekday: [mon, tue, wed, thu, fri]
+    actions:
+      # COMMAX drops a second command sent while the first is still loading
+      # (both at once -> neither turned on). script.commax_cmd
+      # guarantees the 30 s spacing; re-send only the ones the cloud still
+      # reports off.
+      - repeat:
+          sequence:
+            - repeat:
+                for_each:
+                  - switch.cimsil1_light_1
+                  - switch.cimsil1_light_2
+                sequence:
+                  - if: "{{ not is_state(repeat.item, 'on') }}"
+                    then:
+                      - action: script.commax_cmd
+                        data:
+                          cmd_action: switch.turn_on
+                          target_entity: "{{ repeat.item }}"
+            - delay: "00:03:00"
+          until: >
+            {{ (is_state('switch.cimsil1_light_1', 'on') and is_state('switch.cimsil1_light_2', 'on'))
+               or repeat.index >= 2 }}
+      - if: "{{ not (is_state('switch.cimsil1_light_1', 'on') and is_state('switch.cimsil1_light_2', 'on')) }}"
+        then:
+          - action: persistent_notification.create
+            data:
+              notification_id: routine_bedroom_light
+              title: 아침 안방 불 확인 필요
+              message: >
+                08:30에 켰지만 3분 뒤 상태가 조명 1 {{ {'heat': '난방', 'off': '꺼짐', 'on': '켜짐', 'manual': '수동', 'auto': '자동', 'unavailable': '연결 끊김'}[states('switch.cimsil1_light_1')] | default(states('switch.cimsil1_light_1')) }},
+                조명 2 {{ {'heat': '난방', 'off': '꺼짐', 'on': '켜짐', 'manual': '수동', 'auto': '자동', 'unavailable': '연결 끊김'}[states('switch.cimsil1_light_2')] | default(states('switch.cimsil1_light_2')) }}입니다.
+
+
+  # Winter heating schedule.
+  # Living room = climate.geosil, master bedroom (안방) = climate.cimsil1.
+  # Bedrooms 2/3 (cimsil2/3) use the master-bedroom values.
+  # Ranges in the table resolved to one value each:
+  #   07:00 wake       (weekday) living 21, bedroom 20
+  #   08:30 leave      (weekday) living 19, bedroom 18  30 min early, coast on residual heat
+  #   17:30 preheat    (weekday) living 21, bedroom 20  before coming home
+  #   09:00 home day   (weekend) living 22, bedroom 20  assumption: weekends at home
+  #   23:00 sleep      (daily)   living 19, bedroom 22 
+  # Only rooms already in heat mode are touched (never turns heating on).
+  # A manual change lasts until the next slot. Cloud-checked after 5 min,
+  # up to 3 tries, then a notification (script.heat_set).
+  # ponytail: public holidays count as weekdays; add workday integration if needed.
+  - id: r_winter_heat_schedule
+    alias: 겨울 난방 시간표
+    mode: single
+    triggers:
+      - {trigger: time, at: "07:00:00", id: wake}
+      - {trigger: time, at: "08:30:00", id: leave}
+      - {trigger: time, at: "17:30:00", id: preheat}
+      - {trigger: time, at: "09:00:00", id: home_day}
+      - {trigger: time, at: "23:00:00", id: sleep}
+    conditions:
+      - condition: state
+        entity_id: input_boolean.heat_schedule_enabled
+        state: "on"
+      # skipped while away (phase away); the engine applies the slot on preheat
+      - condition: not
+        conditions:
+          - {condition: state, entity_id: input_select.away_phase, state: away}
+      - condition: template
+        value_template: >
+          {% set wd = now().weekday() < 5 %}
+          {{ now().month in [11, 12, 1, 2, 3]
+             and (trigger.id == 'sleep'
+                  or (trigger.id == 'home_day' and not wd)
+                  or (trigger.id in ['wake', 'leave', 'preheat'] and wd)) }}
+    actions:
+      - action: script.heat_slot
+        data:
+          slot: "{{ trigger.id }}"
+        response_variable: p
+      - action: script.heat_set
+        data:
+          targets: "{{ p.targets }}"
+          label: "{{ {'wake': '기상', 'leave': '출근', 'preheat': '귀가 예열', 'home_day': '주말 낮', 'sleep': '취침'}[trigger.id] | default(trigger.id) }}"
+
+  # Away heating (Telegram -> relay -> helpers). State machine: the stored
+  # phase (idle/away/preheat) moves toward the phase computed from now() and
+  # the helpers, so a restart or a past start takes the same path.
+  # Short (<72 h): heating rooms hold start-slot -3 until preheat (2 h before end).
+  # Long: heating rooms 10, off rooms are switched to heat 10 and off again
+  # when preheat starts (4 h before end). Device commands only Nov-Mar.
+  - id: r_away_engine
+    alias: 부재 난방 엔진
+    mode: queued
+    max: 10
+    triggers:
+      - {trigger: time, at: input_datetime.away_start}
+      - {trigger: time, at: {entity_id: input_datetime.away_end, offset: "-04:00:00"}}
+      - {trigger: time, at: {entity_id: input_datetime.away_end, offset: "-02:00:00"}}
+      - {trigger: time, at: input_datetime.away_end}
+      - {trigger: homeassistant, event: start}
+      - {trigger: state, entity_id: input_boolean.away_armed}
+    actions:
+      # after an HA restart the cloud rooms may still be unavailable
+      - if: "{{ trigger.platform | default('') == 'homeassistant' }}"
+        then:
+          - wait_template: >
+              {{ not (is_state('climate.geosil', 'unavailable') or is_state('climate.cimsil1', 'unavailable')
+                      or is_state('climate.cimsil2', 'unavailable') or is_state('climate.cimsil3', 'unavailable')) }}
+            timeout: "00:05:00"
+            continue_on_timeout: true
+      - variables:
+          rooms: [climate.geosil, climate.cimsil1, climate.cimsil2, climate.cimsil3]
+          winter: "{{ now().month in [11, 12, 1, 2, 3] }}"
+          long: "{{ is_state('input_select.away_type', 'long') }}"
+          ph: "{{ states('input_select.away_phase') }}"
+          end_txt: "{{ states('input_datetime.away_end')[:16] }}"
+          cur: "{{ {'idle': 0, 'away': 1, 'preheat': 2}.get(ph, 0) }}"
+          # 0 idle, 1 away, 2 preheat, 3 done (armed off while not idle = cancel)
+          want: >
+            {% set s = state_attr('input_datetime.away_start', 'timestamp') | float(0) %}
+            {% set e = state_attr('input_datetime.away_end', 'timestamp') | float(0) %}
+            {% set lead = (4 if long else 2) * 3600 %}
+            {% set n = now().timestamp() %}
+            {% if is_state('input_boolean.away_armed', 'off') %}{{ 3 if cur > 0 else 0 }}
+            {% elif s == 0 or e == 0 or n < s %}0
+            {% elif n < e - lead %}1
+            {% elif n < e %}2
+            {% else %}3{% endif %}
+          woken: "{{ states('input_text.away_woken').split(',') | reject('eq', '') | list }}"
+      # START
+      - if: "{{ cur == 0 and want == 1 }}"
+        then:
+          - if: "{{ winter }}"
+            then:
+              - if: "{{ long }}"
+                then:
+                  - variables:
+                      off_rooms: >
+                        {% set ns = namespace(l=[]) %}
+                        {% for e in rooms if is_state(e, 'off') %}{% set ns.l = ns.l + [e] %}{% endfor %}
+                        {{ ns.l }}
+                  # merge with any earlier list: a restart mid-START must not
+                  # forget rooms already switched to heat
+                  - action: input_text.set_value
+                    target: {entity_id: input_text.away_woken}
+                    data: {value: "{{ (woken + off_rooms) | unique | join(',') }}"}
+                  - repeat:
+                      for_each: "{{ off_rooms }}"
+                      sequence:
+                        - action: script.commax_cmd
+                          data:
+                            cmd_action: climate.set_hvac_mode
+                            target_entity: "{{ repeat.item }}"
+                            service_data: {hvac_mode: heat}
+                  - repeat:
+                      for_each: "{{ off_rooms }}"
+                      sequence:
+                        # heat_set skips rooms not in heat yet
+                        - wait_template: "{{ is_state(repeat.item, 'heat') }}"
+                          timeout: "00:06:00"
+                          continue_on_timeout: true
+                  - action: script.heat_set
+                    data:
+                      targets: "{{ [[rooms[0], 10], [rooms[1], 10], [rooms[2], 10], [rooms[3], 10]] }}"
+                      label: "부재 시작(장기)"
+                else:
+                  - action: script.heat_slot
+                    data: {at: "{{ states('input_datetime.away_start') }}"}
+                    response_variable: p
+                  - variables:
+                      low: >
+                        {% set ns = namespace(l=[]) %}
+                        {% for e, t in p.targets if is_state(e, 'heat') %}{% set ns.l = ns.l + [[e, t - 3]] %}{% endfor %}
+                        {{ ns.l }}
+                  - if: "{{ low | count > 0 }}"
+                    then:
+                      - action: script.heat_set
+                        data: {targets: "{{ low }}", label: "부재 시작(단기)"}
+          - action: input_select.select_option
+            target: {entity_id: input_select.away_phase}
+            data: {option: away}
+          - action: notify.send_message
+            target: {entity_id: notify.telegram_owner}
+            data:
+              title: "🧳 부재 시작"
+              message: "{{ '장기' if long else '단기' }} 부재, 끝 {{ end_txt }}{{ '' if winter else ' (11~3월 아님: 난방 동작 없음)' }}"
+      # PREHEAT (also the first half of a cancel)
+      - if: "{{ cur < 2 and (want == 2 or (want == 3 and cur == 1)) }}"
+        then:
+          - if: "{{ winter }}"
+            then:
+              - action: script.heat_slot
+                response_variable: p
+              - variables:
+                  back: >
+                    {% set ns = namespace(l=[]) %}
+                    {% for e, t in p.targets if e not in woken %}{% set ns.l = ns.l + [[e, t]] %}{% endfor %}
+                    {{ ns.l }}
+              - if: "{{ back | count > 0 }}"
+                then:
+                  - action: script.heat_set
+                    data: {targets: "{{ back }}", label: "부재 예열"}
+          # woken rooms go back off now, not 4 h of useless heating
+          - repeat:
+              for_each: "{{ woken }}"
+              sequence:
+                - if: "{{ is_state(repeat.item, 'heat') }}"
+                  then:
+                    - action: script.commax_cmd
+                      data:
+                        cmd_action: climate.set_hvac_mode
+                        target_entity: "{{ repeat.item }}"
+                        service_data: {hvac_mode: 'off'}
+          - action: input_select.select_option
+            target: {entity_id: input_select.away_phase}
+            data: {option: preheat}
+          - action: notify.send_message
+            target: {entity_id: notify.telegram_owner}
+            data:
+              title: "🔥 부재 예열"
+              message: "귀가 {{ end_txt }} 전, 난방 시간표 값으로 복귀{{ '' if winter else ' (11~3월 아님: 동작 없음)' }}"
+      # RETURN: any month, never blocked (restores rooms woken by the engine)
+      - if: "{{ want == 3 }}"
+        then:
+          - repeat:
+              for_each: "{{ woken }}"
+              sequence:
+                - if: "{{ is_state(repeat.item, 'heat') }}"
+                  then:
+                    - action: script.commax_cmd
+                      data:
+                        cmd_action: climate.set_hvac_mode
+                        target_entity: "{{ repeat.item }}"
+                        service_data: {hvac_mode: 'off'}
+          - action: input_text.set_value
+            target: {entity_id: input_text.away_woken}
+            data: {value: ""}
+          - action: input_select.select_option
+            target: {entity_id: input_select.away_phase}
+            data: {option: idle}
+          - action: input_boolean.turn_off
+            target: {entity_id: input_boolean.away_armed}
+          - action: notify.send_message
+            target: {entity_id: notify.telegram_owner}
+            data:
+              title: "🏠 부재 종료"
+              message: "귀가 처리 완료{{ ', 켜 둔 방 ' ~ (woken | length) ~ '곳 다시 끔' if woken | length > 0 else '' }}"
+
+  # Freeze guard: a heating room under 10 C for 10 min during away -> 15 C
+  - id: r_away_freeze
+    alias: 부재 중 동파 감시
+    mode: queued
+    triggers:
+      - trigger: numeric_state
+        entity_id: [climate.geosil, climate.cimsil1, climate.cimsil2, climate.cimsil3]
+        attribute: current_temperature
+        below: 10
+        for: "00:10:00"
+    conditions:
+      - {condition: state, entity_id: input_select.away_phase, state: away}
+      - "{{ is_state(trigger.entity_id, 'heat') }}"
+    actions:
+      - action: script.heat_set
+        data:
+          targets: "{{ [[trigger.entity_id, 15]] }}"
+          label: "동파 감시"
+      - action: persistent_notification.create
+        data:
+          notification_id: away_freeze
+          title: "🥶 부재 중 동파 감시"
+          message: "{{ state_attr(trigger.entity_id, 'friendly_name') }} 실내 {{ state_attr(trigger.entity_id, 'current_temperature') }}°C가 10분 넘게 10°C 아래라 설정을 15°C로 올렸습니다."
+
+script:
+  # Heating slot table (single source). slot omitted -> the slot in force at
+  # `at` ("YYYY-MM-DD HH:MM:SS", default now). Returns {key, targets}.
+  heat_slot:
+    alias: 난방 시간표 값
+    mode: parallel
+    fields:
+      slot: {description: "wake|leave|preheat|home_day|sleep, optional"}
+      at: {description: "datetime string, optional"}
+    sequence:
+      - variables:
+          plan:
+            wake: [[climate.geosil, 21], [climate.cimsil1, 20], [climate.cimsil2, 20], [climate.cimsil3, 20]]
+            leave: [[climate.geosil, 19], [climate.cimsil1, 18], [climate.cimsil2, 18], [climate.cimsil3, 18]]
+            preheat: [[climate.geosil, 21], [climate.cimsil1, 20], [climate.cimsil2, 20], [climate.cimsil3, 20]]
+            home_day: [[climate.geosil, 22], [climate.cimsil1, 20], [climate.cimsil2, 20], [climate.cimsil3, 20]]
+            sleep: [[climate.geosil, 19], [climate.cimsil1, 22], [climate.cimsil2, 22], [climate.cimsil3, 22]]
+          # datetime stays inside one template: script variables become strings
+          key: >
+            {% if slot | default('') != '' %}{{ slot }}{% else %}
+            {% set t = as_datetime(at) if at | default('') != '' else now() %}
+            {% set slots = [('07:00', 'wake'), ('08:30', 'leave'), ('17:30', 'preheat'), ('23:00', 'sleep')]
+                           if t.weekday() < 5 else [('09:00', 'home_day'), ('23:00', 'sleep')] %}
+            {% set ns = namespace(k='sleep') %}
+            {% for hm, k in slots if hm <= t.strftime('%H:%M') %}{% set ns.k = k %}{% endfor %}
+            {{ ns.k }}{% endif %}
+      - variables:
+          result: "{{ {'key': key | trim, 'targets': plan[key | trim]} }}"
+      - stop: slot table
+        response_variable: result
+  # Every commax_iot command goes through here: queued, 30 s after each
+  # command (the only spacing knob). LG purifier stays outside (D-07),
+  # dashboard buttons are not forced through it (D-08).
+  commax_cmd:
+    alias: COMMAX 명령 (전역 직렬)
+    mode: queued
+    max: 20
+    fields:
+      cmd_action: {description: "service, e.g. fan.set_percentage"}
+      target_entity: {description: target entity}
+      service_data: {description: "optional service data dict"}
+    sequence:
+      - action: "{{ cmd_action }}"
+        target:
+          entity_id: "{{ target_entity }}"
+        data: "{{ service_data | default({}) }}"
+      - delay: "00:00:30"
+
+  # Set climate setpoints one at a time (COMMAX drops a command sent while
+  # another loads), check the cloud value after 5 min, up to 3 tries, then
+  # notify. targets: [[climate.x, temp], ...]. Rooms not in heat are skipped.
+  heat_set:
+    alias: 난방 온도 적용
+    mode: queued
+    fields:
+      targets: {description: "[[climate entity, temperature], ...]"}
+      label: {description: notification label}
+    sequence:
+      - variables:
+          started: "{{ now().strftime('%H:%M:%S') }}"
+      - repeat:
+          sequence:
+            - repeat:
+                for_each: "{{ targets }}"
+                sequence:
+                  - if: >
+                      {{ is_state(repeat.item[0], 'heat')
+                         and state_attr(repeat.item[0], 'temperature') | float(0) != repeat.item[1] | float }}
+                    then:
+                      - action: script.commax_cmd
+                        data:
+                          cmd_action: climate.set_temperature
+                          target_entity: "{{ repeat.item[0] }}"
+                          service_data:
+                            temperature: "{{ repeat.item[1] }}"
+            - delay: "00:05:00"
+          until: >
+            {% set ns = namespace(ok=true) %}
+            {% for e, t in targets %}
+              {% if is_state(e, 'heat') and state_attr(e, 'temperature') | float(0) != t | float %}
+                {% set ns.ok = false %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.ok or repeat.index >= 3 }}
+      - variables:
+          bad: >
+            {% set ns = namespace(l=[]) %}
+            {% for e, t in targets %}
+              {% if is_state(e, 'heat') and state_attr(e, 'temperature') | float(0) != t | float %}
+                {% set ns.l = ns.l + [state_attr(e, 'friendly_name') ~ ' 설정 ' ~ state_attr(e, 'temperature') ~ '°C(목표 ' ~ t ~ ', 현재 실내 ' ~ state_attr(e, 'current_temperature') ~ '°C, 모드 ' ~ ({'heat': '난방', 'off': '꺼짐', 'on': '켜짐', 'manual': '수동', 'auto': '자동', 'unavailable': '연결 끊김'})[states(e)] | default(states(e)) ~ ')'] %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.l | join(', ') }}
+      - if: "{{ bad | length > 0 }}"
+        then:
+          - action: persistent_notification.create
+            data:
+              notification_id: routine_heat_schedule
+              title: 난방 온도 확인 필요
+              message: >
+                {{ label }} 온도를 3번(5분 간격) 보냈지만 반영 안 됨. 시작 {{ started }},
+                마지막 확인 {{ now().strftime('%H:%M') }}, 클라우드 값: {{ bad }}
+
+input_boolean:
+  heat_schedule_enabled:
+    name: 겨울 난방 시간표
+    icon: mdi:home-thermometer-outline
+  away_armed:
+    name: 부재 설정됨
+    icon: mdi:home-export-outline
+
+# Away plan (no initial: values survive an HA restart)
+input_datetime:
+  away_start:
+    name: 부재 시작
+    has_date: true
+    has_time: true
+  away_end:
+    name: 부재 끝(귀가)
+    has_date: true
+    has_time: true
+
+input_select:
+  away_type:
+    name: 부재 유형
+    options: [short, long]
+  away_phase:
+    name: 부재 난방 단계
+    options: [idle, away, preheat]
+    icon: mdi:home-thermometer-outline
+
+input_text:
+  away_woken:
+    name: 부재로 켠 방
+    max: 255

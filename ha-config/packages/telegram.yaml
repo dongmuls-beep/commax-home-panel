@@ -1,0 +1,62 @@
+# Telegram alerts via notify.telegram_owner (Telegram bot integration, polling,
+# allowed chat = owner only). Token lives only in HA's config entry.
+
+automation:
+  # Every persistent_notification.create (all existing failure alerts, and any
+  # added later) is mirrored to Telegram. The call_service event carries the
+  # already rendered data, so no per-alert edits are needed.
+  - id: tg_mirror_alerts
+    alias: 텔레그램 실패 알림 전달
+    mode: queued
+    triggers:
+      - trigger: event
+        event_type: call_service
+        event_data:
+          domain: persistent_notification
+          service: create
+    actions:
+      - action: notify.send_message
+        target:
+          entity_id: notify.telegram_owner
+        data:
+          title: "⚠️ {{ trigger.event.data.service_data.title | default('HA 알림') }}"
+          message: "{{ trigger.event.data.service_data.message | default('') | trim }}"
+
+  - id: tg_purifier_speed
+    alias: 텔레그램 공기청정기 속도 알림
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: select.cimsil_gonggiceongjeonggi_speed
+        not_from: [unknown, unavailable]
+        not_to: [unknown, unavailable]
+    actions:
+      - action: telegram_bot.send_message
+        continue_on_error: true
+        data:
+          entity_id: notify.telegram_owner
+          disable_notification: "{{ now().hour >= 23 or now().hour < 7 }}"  # silent 23-07
+          title: "🍃 공기청정기 속도 {{ {'off': '꺼짐', 'low': '약', 'mid': '중', 'high': '강', 'power': '터보', 'auto': '자동'}[trigger.from_state.state] | default(trigger.from_state.state) }} → {{ {'off': '꺼짐', 'low': '약', 'mid': '중', 'high': '강', 'power': '터보', 'auto': '자동'}[trigger.to_state.state] | default(trigger.to_state.state) }}"
+          message: "😷 침실 PM2.5 {{ states('sensor.cimsil_gonggiceongjeonggi_pm2_5') }} µg/m³"
+
+  # script.heat_set is used by the winter schedule and the away engine (r_away_engine).
+  - id: tg_heat_set
+    alias: 텔레그램 난방 온도 적용 알림
+    mode: queued
+    triggers:
+      - trigger: event
+        event_type: call_service
+        event_data:
+          domain: script
+          service: heat_set
+    actions:
+      - action: telegram_bot.send_message
+        continue_on_error: true
+        data:
+          entity_id: notify.telegram_owner
+          disable_notification: "{{ now().hour >= 23 or now().hour < 7 }}"  # silent 23-07
+          title: "🌡️ 난방 {{ trigger.event.data.service_data.label | default('') }}"
+          message: >
+            {% for e, t in trigger.event.data.service_data.targets | default([]) -%}
+            🔥 {{ state_attr(e, 'friendly_name') | default(e) }} {{ t | int }}°C{{ '\n' if not loop.last }}
+            {%- endfor %}

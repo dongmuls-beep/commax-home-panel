@@ -1,0 +1,112 @@
+# Ecovacs Deebot T80 (vacuum.canggobang_ggalggeumi, ecovacs core integration, cloud).
+# vacuum + mop on Mon and Thu. Midday light helps
+# the vision (obstacle) sensor.
+# Tue/Wed/Fri 13:00 vacuum only at max_plus (최강).
+# Dust raised by cleaning is handled by the purifier's own level automation
+# (LG sensor measures while off), so no extra purifier boost here.
+
+automation:
+  # Suction by day: mop days (Mon, Thu) "max" (강),
+  # other days "max_plus" (최강). Applied at 00:05 and at HA start, so a
+  # manual or app start on any day uses that day's level.
+  - id: vac_suction_by_day
+    alias: 청소기 요일별 흡입 세기
+    mode: single
+    triggers:
+      - {trigger: time, at: "00:05:00"}
+      - {trigger: homeassistant, event: start}
+    conditions:
+      - condition: state
+        entity_id: vacuum.canggobang_ggalggeumi
+        state: docked
+    actions:
+      - action: vacuum.set_fan_speed
+        target: {entity_id: vacuum.canggobang_ggalggeumi}
+        data:
+          fan_speed: "{{ 'max' if now().weekday() in [0, 3] else 'max_plus' }}"
+
+  - id: vac_mop_mon_thu
+    alias: 청소기 평일 13:00 청소
+    mode: single
+    triggers:
+      - {trigger: time, at: "13:00:00"}
+    conditions:
+      - condition: time
+        weekday: [mon, tue, wed, thu, fri]
+      - condition: state
+        entity_id: vacuum.canggobang_ggalggeumi
+        state: docked
+    actions:
+      - variables:
+          mop: "{{ now().weekday() in [0, 3] }}"
+      - action: select.select_option
+        target: {entity_id: select.ggalggeumi_work_mode}
+        data: {option: "{{ 'vacuum_and_mop' if mop else 'vacuum' }}"}
+      - action: vacuum.set_fan_speed
+        target: {entity_id: vacuum.canggobang_ggalggeumi}
+        data: {fan_speed: "{{ 'max' if mop else 'max_plus' }}"}
+      - delay: "00:00:10"
+      - action: vacuum.start
+        target: {entity_id: vacuum.canggobang_ggalggeumi}
+      - delay: "00:03:00"
+      - if: "{{ not is_state('vacuum.canggobang_ggalggeumi', 'cleaning') }}"
+        then:
+          - action: persistent_notification.create
+            data:
+              notification_id: vacuum_start
+              title: 청소기 확인 필요
+              message: >
+                13:00 {{ '물걸레' if mop else '흡입' }} 청소를 시작했지만 3분 뒤 상태가
+                {{ {'docked': '충전 중', 'idle': '대기', 'paused': '일시 정지', 'returning': '복귀 중', 'error': '오류'}[states('vacuum.canggobang_ggalggeumi')] | default(states('vacuum.canggobang_ggalggeumi')) }}입니다.
+                걸레 {{ '부착' if is_state('binary_sensor.canggobang_ggalggeumi_mop_attached', 'on') else '없음' }},
+                배터리 {{ states('sensor.canggobang_ggalggeumi_battery') }}%.
+        else:
+          - action: telegram_bot.send_message
+            continue_on_error: true
+            data:
+              entity_id: notify.telegram_owner
+              disable_notification: "{{ now().hour >= 23 or now().hour < 7 }}"
+              title: "🧹 {{ '물걸레' if mop else '흡입' }} 청소 시작"
+              message: "{{ '흡입+물걸레' if mop else '흡입(최강)' }}, 배터리 {{ states('sensor.canggobang_ggalggeumi_battery') }}%"
+
+  - id: vac_done
+    alias: 청소기 청소 완료 알림
+    mode: single
+    triggers:
+      # T80 docks mid-job to empty the bin and wash the mop, then resumes
+      # Only a dock that lasts 15 min is the end.
+      - trigger: state
+        entity_id: vacuum.canggobang_ggalggeumi
+        to: docked
+        for: "00:15:00"
+    conditions:
+      - "{{ trigger.from_state.state in ['cleaning', 'returning', 'paused'] }}"
+    actions:
+      - action: telegram_bot.send_message
+        continue_on_error: true
+        data:
+          entity_id: notify.telegram_owner
+          disable_notification: "{{ now().hour >= 23 or now().hour < 7 }}"
+          title: "🧹 청소 끝"
+          message: >
+            ✅ {{ states('sensor.canggobang_ggalggeumi_area_cleaned') }}{{ state_attr('sensor.canggobang_ggalggeumi_area_cleaned', 'unit_of_measurement') or '' }},
+            {{ states('sensor.canggobang_ggalggeumi_cleaning_duration') }}{{ state_attr('sensor.canggobang_ggalggeumi_cleaning_duration', 'unit_of_measurement') or '' }}
+
+  - id: vac_error
+    alias: 청소기 오류 알림
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: sensor.ggalggeumi_error
+        not_from: [unknown, unavailable]
+        not_to: ["0", unknown, unavailable]
+        for: "00:01:00"
+    actions:
+      - action: persistent_notification.create
+        data:
+          notification_id: vacuum_error
+          title: 청소기 오류
+          message: >
+            오류 코드 {{ trigger.to_state.state }}
+            {{ ('(' ~ state_attr('sensor.ggalggeumi_error', 'description') ~ ')') if state_attr('sensor.ggalggeumi_error', 'description') else '' }},
+            상태 {{ {'docked': '충전 중', 'idle': '대기', 'paused': '일시 정지', 'returning': '복귀 중', 'cleaning': '청소 중', 'error': '오류'}[states('vacuum.canggobang_ggalggeumi')] | default(states('vacuum.canggobang_ggalggeumi')) }}, 배터리 {{ states('sensor.canggobang_ggalggeumi_battery') }}%.

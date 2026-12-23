@@ -1,0 +1,130 @@
+# LG purifier (bedroom, lg_thinq) manual speed control.
+# Runs the purifier in "clean" (manual) mode instead of its own auto mode.
+#   day   07:00-23:00: speed by bedroom PM2.5 (LG sensor, wall pad fallback)
+#     <=15 low | >15 mid | >35 high | >75 power   (auto_vent uses a 15 min mean, line 35)
+#     stepping down needs 5 ug/m3 below the line; a level must hold 5 min
+#   night 23:00-07:00: low
+# Speed control only acts while the purifier is on. A manual change lasts
+# until the next level change or 07:00 / 23:00.
+# On/off: level 0 held 30 min -> off; level >= 1 held
+# 5 min -> on (speed automation then sets clean + speed). Relies on the LG
+# sensor measuring while off ("air quality sensor: always", tested 11-25).
+# A manual on while clean stays on until the level rises and falls again.
+# Tested: operating_mode clean, speed low, speed mid each
+# reported back within 10 s and held at 60 s.
+
+input_boolean:
+  purifier_ctrl_enabled:
+    name: 공기청정기 제어
+    icon: mdi:air-purifier
+
+template:
+  - sensor:
+      - name: 공기청정기 단계
+        unique_id: p6_purifier_level
+        default_entity_id: sensor.purifier_level
+        icon: mdi:air-purifier
+        state: >
+          {% set lg = 'sensor.cimsil_gonggiceongjeonggi_pm2_5' %}
+          {% set wp = 'sensor.gonggijil_senseo01_pm2_5' %}
+          {% set p = lg if has_value(lg) else wp %}
+          {% set cur = this.state | int(0) %}
+          {% if not has_value(p) %}
+            {{ cur }}
+          {% else %}
+            {% set v = states(p) | float %}
+            {% macro lv(pm) -%}
+              {{ 3 if pm > 75 else 2 if pm > 35 else 1 if pm > 15 else 0 }}
+            {%- endmacro %}
+            {% set raw = lv(v) | int %}
+            {{ raw if raw >= cur else [raw, [cur, lv(v + 5) | int] | min] | max }}
+          {% endif %}
+
+automation:
+  - id: p6_purifier_speed
+    alias: 공기청정기 속도 조절
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: sensor.purifier_level
+        not_to: [unknown, unavailable]
+        for: "00:05:00"
+      - {trigger: time, at: "07:00:00"}
+      - {trigger: time, at: "23:00:00"}
+      - trigger: state
+        entity_id: input_boolean.purifier_ctrl_enabled
+        to: "on"
+      - trigger: state
+        entity_id: switch.cimsil_gonggiceongjeonggi_power
+        to: "on"
+        for: "00:01:00"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.purifier_ctrl_enabled
+        state: "on"
+      - condition: state
+        entity_id: switch.cimsil_gonggiceongjeonggi_power
+        state: "on"
+    variables:
+      night: "{{ now().hour >= 23 or now().hour < 7 }}"
+      speed: >
+        {{ 'low' if night else
+           ['low', 'mid', 'high', 'power'][states('sensor.purifier_level') | int(0)] }}
+    actions:
+      - repeat:
+          sequence:
+            - if: "{{ not is_state('select.cimsil_gonggiceongjeonggi_operating_mode', 'clean') }}"
+              then:
+                - action: select.select_option
+                  target:
+                    entity_id: select.cimsil_gonggiceongjeonggi_operating_mode
+                  data:
+                    option: clean
+                - delay: "00:00:10"
+            - if: "{{ not is_state('select.cimsil_gonggiceongjeonggi_speed', speed) }}"
+              then:
+                - action: select.select_option
+                  target:
+                    entity_id: select.cimsil_gonggiceongjeonggi_speed
+                  data:
+                    option: "{{ speed }}"
+            - delay: "00:01:00"
+          until: >
+            {{ (is_state('select.cimsil_gonggiceongjeonggi_operating_mode', 'clean')
+                and is_state('select.cimsil_gonggiceongjeonggi_speed', speed))
+               or repeat.index >= 2 }}
+      - if: "{{ not is_state('select.cimsil_gonggiceongjeonggi_speed', speed) }}"
+        then:
+          - action: persistent_notification.create
+            data:
+              notification_id: purifier_mismatch
+              title: 공기청정기 확인 필요
+              message: >
+                {{ {'off': '꺼짐', 'low': '약', 'mid': '중', 'high': '강', 'power': '터보', 'auto': '자동'}[speed] | default(speed) }}로 두 번 보냈지만 모드 {{ {'auto': '자동', 'dual_clean': '듀얼 청정', 'clean': '청정', 'circulator': '서큘레이터'}[states('select.cimsil_gonggiceongjeonggi_operating_mode')] | default(states('select.cimsil_gonggiceongjeonggi_operating_mode')) }},
+                속도 {{ {'off': '꺼짐', 'low': '약', 'mid': '중', 'high': '강', 'power': '터보', 'auto': '자동'}[states('select.cimsil_gonggiceongjeonggi_speed')] | default(states('select.cimsil_gonggiceongjeonggi_speed')) }}입니다.
+
+  - id: p6_purifier_onoff
+    alias: 공기청정기 자동 켜기·끄기
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: sensor.purifier_level
+        to: "0"
+        for: "00:30:00"
+        id: "off"
+      - trigger: numeric_state
+        entity_id: sensor.purifier_level
+        above: 0
+        for: "00:05:00"
+        id: "on"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.purifier_ctrl_enabled
+        state: "on"
+      - condition: template
+        value_template: >
+          {{ not is_state('switch.cimsil_gonggiceongjeonggi_power', trigger.id) }}
+    actions:
+      - action: "switch.turn_{{ trigger.id }}"
+        target:
+          entity_id: switch.cimsil_gonggiceongjeonggi_power

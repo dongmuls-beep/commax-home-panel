@@ -1,0 +1,29 @@
+# Telegram plain text (allowed chat only, filtered by the integration) ->
+# exaone-relay -> reply. Relay = relay/relay.py, allowlisted tools only.
+
+rest_command:
+  exaone_chat:
+    url: http://exaone-relay:8099/chat
+    method: post
+    content_type: application/json
+    payload: '{"text": {{ text | tojson }}}'
+    timeout: 150
+
+automation:
+  - id: tg_chat
+    alias: 텔레그램 대화 제어
+    mode: queued
+    max: 5
+    triggers:
+      - trigger: event
+        event_type: telegram_text
+    actions:
+      - action: rest_command.exaone_chat
+        data:
+          text: "{{ trigger.event.data.text }}"
+        response_variable: r
+      - action: notify.send_message
+        target:
+          entity_id: notify.telegram_owner
+        data:
+          message: "{{ r.content.reply if r.status == 200 else '⚠️ LLM 중계 오류 ' ~ r.status }}"

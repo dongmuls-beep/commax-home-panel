@@ -1,0 +1,754 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>집 현황</title>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<style>
+:root {
+  --bg: #fafafa; --card: #ffffff; --raised: #f4f4f5; --hair: rgba(23,23,23,.08);
+  --t1: #171717; --t2: #525252; --t3: #737373;
+  --accent: #e8743b; --accent-text: #b4521f; --pos: #16a34a; --neg: #dc2626;
+  --bar: rgba(23,23,23,.18);
+  --s-pm-living: #257de0; --s-pm-bedroom: #00b894;
+  --ease: cubic-bezier(.22,1,.36,1);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #141415; --card: #19191b; --raised: #232325; --hair: rgba(237,237,237,.08);
+    --t1: #ededed; --t2: #a1a1a6; --t3: #85858b;
+    --accent-text: #f0915e; --pos: #4cc38a; --neg: #e5484d; --bar: rgba(237,237,237,.2);
+    --s-pm-living: #338ced; --s-pm-bedroom: #00a888;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #141415; --card: #19191b; --raised: #232325; --hair: rgba(237,237,237,.08);
+  --t1: #ededed; --t2: #a1a1a6; --t3: #85858b;
+  --accent-text: #f0915e; --pos: #4cc38a; --neg: #e5484d; --bar: rgba(237,237,237,.2);
+  --s-pm-living: #338ced; --s-pm-bedroom: #00a888;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; margin: 0; }
+html { background: var(--bg); }
+body {
+  font: 400 14px/20px "Pretendard Variable", Pretendard, system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  color: var(--t1); background: var(--bg); font-variant-numeric: tabular-nums;
+  -webkit-text-size-adjust: 100%;
+}
+button { font: inherit; color: inherit; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: var(--t3); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+.page { max-width: 1440px; margin: 0 auto; padding: 0 24px 40px; opacity: 0; }
+.page.ready { opacity: 1; transition: opacity 240ms var(--ease); }
+.page > * + * { margin-top: 24px; }
+header { height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 0 !important; }
+h1 { font-size: 16px; line-height: 24px; font-weight: 600; }
+.meta { display: flex; align-items: center; gap: 12px; color: var(--t2); font-size: 13px; line-height: 20px; min-width: 0; }
+.meta span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.themebtn { width: 32px; height: 32px; border: 1px solid var(--hair); background: var(--card); border-radius: 8px; display: grid; place-items: center; cursor: pointer; flex: none;
+  transition: background-color 160ms var(--ease), border-color 160ms var(--ease); }
+.themebtn:hover { background: var(--raised); }
+
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 4px; background: var(--t3); opacity: .6; flex: none; }
+.dot.on { background: var(--accent); opacity: 1; }
+.dot.bad { background: var(--neg); opacity: 1; }
+.st { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.st.on { color: var(--accent-text); }
+.st.bad { color: var(--neg); }
+
+.notice { display: flex; align-items: center; gap: 8px; background: var(--raised); border-radius: 8px; padding: 8px 16px; font-size: 13px; line-height: 20px; }
+.notice + .notice { margin-top: 8px; }
+#notices:empty { display: none; }
+
+.card { background: var(--card); border: 1px solid var(--hair); border-radius: 14px; padding: 20px; min-width: 0; }
+.card h2 { display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--t2); margin-bottom: 16px; }
+.grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
+.c8 { grid-column: span 8; } .c4 { grid-column: span 4; }
+
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.stat .lb { font-size: 13px; line-height: 20px; color: var(--t2); }
+.stat .big { font-size: 40px; line-height: 48px; font-weight: 500; margin-top: 4px; }
+.stat .big small { font-size: 16px; line-height: 24px; font-weight: 400; color: var(--t3); margin-left: 4px; }
+.stat .big em { font-style: normal; font-size: 16px; line-height: 24px; font-weight: 400; color: var(--t2); margin-left: 8px; }
+.stat .sub { font-size: 13px; line-height: 20px; color: var(--t3); margin-top: 4px; }
+
+.band { display: flex; gap: 4px; height: 48px; }
+.slot { flex: 1 1 0; min-width: 0; position: relative; border-radius: 8px; padding: 0 12px; display: flex; align-items: center; gap: 8px; color: var(--t2); overflow: hidden; border: 1px solid var(--hair); }
+.slot .tm { color: var(--t3); font-size: 13px; }
+.slot .vals { color: var(--t3); font-size: 12px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-left: auto; }
+.slot.cur { background: var(--raised); color: var(--t1); }
+.slot.cur .tm { color: var(--t2); }
+.slot .tick { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent); }
+.nextline { margin-top: 12px; font-size: 13px; line-height: 20px; color: var(--t2); }
+.nextline b { font-weight: 500; color: var(--t1); }
+
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; line-height: 16px; color: var(--t2); margin-bottom: 12px; }
+.legend span { display: inline-flex; align-items: center; gap: 8px; }
+.legend i { display: inline-block; width: 16px; height: 0; border-top: 2px solid var(--c); }
+.legend i.dash { border-top: 2px dashed var(--c); opacity: .7; }
+.legend i.box { height: 8px; border: 0; background: var(--bar); width: 8px; border-radius: 2px; }
+#chart { width: 100%; }
+#chart svg { display: block; }
+svg text { font: 400 12px/16px "Pretendard Variable", Pretendard, system-ui, sans-serif; fill: var(--t3); font-variant-numeric: tabular-nums; }
+
+.rows { list-style: none; padding: 0; }
+.rows li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; padding: 8px 0; border-top: 1px solid var(--hair); }
+.rows li:first-child { border-top: 0; padding-top: 0; }
+.rows li:last-child { padding-bottom: 0; }
+.rows .k { color: var(--t2); display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rows .v { text-align: right; white-space: nowrap; }
+.rows .v small { color: var(--t3); font-size: 13px; margin-left: 4px; }
+.rows .grp { color: var(--t3); font-size: 12px; line-height: 16px; min-height: 0; padding: 16px 0 4px; border-top: 1px solid var(--hair); display: block; }
+.mini { margin-top: 16px; }
+.mini svg { display: block; width: 100%; height: 40px; }
+.mini .cap { font-size: 12px; line-height: 16px; color: var(--t3); margin-top: 8px; }
+
+.log { list-style: none; padding: 0; }
+.log li { display: grid; grid-template-columns: 96px minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.6fr); gap: 16px; align-items: center; min-height: 40px; border-top: 1px solid var(--hair); }
+.log li.hd { color: var(--t3); font-size: 12px; line-height: 16px; min-height: 32px; border-top: 0; }
+.log li > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.log .mut { color: var(--t3); }
+.empty { color: var(--t3); }
+
+/* controls */
+:root { --k1: #ffffff; --k2: #ececee; --kline: rgba(23,23,23,.16); --kshadow: drop-shadow(0 1px 2px rgba(0,0,0,.08)); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --k1: #2a2a2d; --k2: #1f1f21; --kline: rgba(237,237,237,.18); --kshadow: none; } }
+:root[data-theme="dark"] { --k1: #2a2a2d; --k2: #1f1f21; --kline: rgba(237,237,237,.18); --kshadow: none; }
+.dials { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; }
+.dial { min-width: 0; }
+.dbox { width: 100%; max-width: 160px; margin: 0 auto; border-radius: 50%; touch-action: none; cursor: grab; -webkit-user-select: none; user-select: none; }
+.dbox.off { opacity: .45; cursor: default; touch-action: auto; }
+.dbox.drag { cursor: grabbing; }
+.dbox svg { display: block; width: 100%; height: auto; overflow: visible; }
+.dbox .knob { filter: var(--kshadow); }
+.dbox .rot { transform-origin: 76px 76px; }
+.dbox.snap .rot { transition: transform 120ms var(--ease); }
+.dbox .dn { font: 500 28px/32px "Pretendard Variable", Pretendard, system-ui, sans-serif; fill: var(--t1); }
+.dbox .dn.offtxt { font-size: 16px; fill: var(--t3); font-weight: 400; }
+.dbox .cur { fill: var(--t3); }
+.dcap { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
+.dcap .nm { font-weight: 500; }
+.fb { font-size: 12px; line-height: 16px; color: var(--t3); white-space: nowrap; }
+.fb.pend { color: var(--accent-text); }
+.fb.bad { color: var(--neg); }
+.dsub { display: block; min-height: 16px; text-align: left; white-space: normal; }
+.tg { min-width: 44px; min-height: 36px; display: inline-grid; place-items: center; background: none; border: 0; padding: 0; cursor: pointer; border-radius: 8px; }
+.tg .trk { position: relative; width: 36px; height: 20px; border-radius: 10px; background: var(--raised); border: 1px solid var(--hair); transition: background-color 160ms var(--ease), border-color 160ms var(--ease); }
+.tg .trk i { position: absolute; top: 1px; left: 1px; width: 16px; height: 16px; border-radius: 8px; background: var(--t3); transition: transform 160ms var(--ease), background-color 160ms var(--ease); }
+.tg[aria-checked="true"] .trk { background: var(--accent); border-color: var(--accent); }
+.tg[aria-checked="true"] .trk i { transform: translateX(16px); background: #fff; }
+[aria-disabled="true"] { opacity: .45; cursor: default; }
+.seg { display: inline-flex; border: 1px solid var(--hair); border-radius: 8px; padding: 2px; gap: 2px; }
+.seg button { min-width: 44px; min-height: 36px; padding: 0 8px; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--t2); font-size: 13px; cursor: pointer; transition: background-color 160ms var(--ease), border-color 160ms var(--ease), color 160ms var(--ease); }
+.seg button[aria-pressed="true"] { background: var(--raised); border-color: var(--hair); color: var(--t1); font-weight: 600; }
+.ctl-v { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.rows li.ctlrow { flex-wrap: wrap; }
+
+.c12, #airchart { grid-column: span 12; }
+#air-island { min-height: 520px; font-size: 13px; line-height: 1.5; color: var(--t1); font-variant-numeric: tabular-nums; }
+.air-hd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 16px; }
+.air-hd h2 { font-size: 14px; font-weight: 600; line-height: 1.2; margin: 0; }
+.air-tabs { display: inline-flex; gap: 2px; border: 1px solid var(--hair); border-radius: 8px; padding: 2px; }
+.air-tabs button { min-width: 56px; height: 28px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; border-radius: 6px; background: none; color: var(--t2); font: inherit; font-size: 12px; cursor: pointer; transition: background-color 160ms var(--ease), color 160ms var(--ease), border-color 160ms var(--ease); }
+.air-tabs button[aria-selected="true"] { background: var(--raised); color: var(--accent-text); font-weight: 600; border-bottom-color: var(--accent); }
+.air-chips { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 8px; }
+.air-chip { display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 8px; border: 1px solid var(--hair); border-radius: 8px; background: none; color: var(--t2); font: inherit; font-size: 12px; cursor: pointer; transition: background-color 160ms var(--ease), color 160ms var(--ease), border-color 160ms var(--ease); }
+.air-chip[aria-pressed="false"] { color: var(--t3); }
+.air-chip[aria-pressed="false"] .air-sample { opacity: .35; }
+.air-sample { display: inline-block; width: 16px; height: 8px; flex: none; }
+.air-tabs button:focus-visible, .air-chip:focus-visible, .air-retry:focus-visible, #air-island summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.air-fade { transition: opacity 240ms var(--ease); }
+.air-fade.air-loading { opacity: .6; transition-duration: 160ms; }
+.air-wrap { position: relative; min-width: 0; }
+.air-panel { position: relative; min-width: 0; }
+.air-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--t3); font-size: 12px; pointer-events: none; }
+.air-band { display: flex; align-items: center; margin-top: 4px; margin-bottom: 4px; height: 16px; }
+.air-bandlabel { width: 40px; flex: none; font-size: 12px; color: var(--t3); }
+.air-bandsvg { flex: 1 1 0; min-width: 0; height: 16px; display: block; }
+.air-endlabel { font-size: 12px; fill: var(--t2); }
+.air-axis { font-size: 12px; fill: var(--t3); }
+.air-tip { position: absolute; z-index: 2; pointer-events: none; background: var(--raised); border: 1px solid var(--hair); border-radius: 8px; padding: 8px 12px; font-size: 13px; line-height: 1.5; min-width: 160px; }
+.air-tip b { display: block; font-weight: 600; margin-bottom: 4px; }
+.air-tip div { display: flex; align-items: center; gap: 8px; }
+.air-tip .air-nodata { color: var(--t3); }
+.air-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 12px 16px; margin-bottom: 8px; }
+.air-kpi { min-width: 0; }
+.air-kpilabel { font-size: 12px; color: var(--t3); line-height: 16px; }
+.air-kpinum { font-size: 24px; font-weight: 600; line-height: 32px; }
+.air-kpiunit { font-size: 13px; color: var(--t2); }
+.air-kpist { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--t2); line-height: 16px; }
+.air-advice { font-size: 13px; color: var(--t2); margin-bottom: 12px; }
+.air-sum { margin-top: 8px; font-size: 12px; color: var(--t2); }
+.air-err { margin-top: 8px; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--t2); }
+.air-retry { background: none; border: 0; padding: 0; color: var(--accent-text); font: inherit; cursor: pointer; text-decoration: underline; }
+#air-island details { margin-top: 8px; }
+#air-island summary { font-size: 12px; color: var(--t2); cursor: pointer; min-height: 32px; display: flex; align-items: center; }
+.air-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.air-table th, .air-table td { text-align: right; padding: 4px 8px; border-top: 1px solid var(--hair); white-space: nowrap; }
+.air-table th:first-child, .air-table td:first-child { text-align: left; }
+.air-tablewrap { overflow-x: auto; max-height: 320px; overflow-y: auto; }
+@media (prefers-reduced-motion: reduce) { .air-fade, .air-fade.air-loading, .air-tabs button, .air-chip { transition-duration: 0ms; } }
+#heat { order: 0; }
+@media (max-width: 1099px) {
+  .page { padding: 0 16px 32px; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .c8 { grid-column: span 12; } .c4 { grid-column: span 6; }
+  #log { grid-column: span 12; }
+}
+@media (max-width: 699px) {
+  .c4 { grid-column: span 12; }
+  #airchart { order: 3; }
+  .air-hd .air-tabs { width: 100%; } .air-tabs button { flex: 1; }
+  #heat { order: 1; } #chartcard { order: 2; } #air { order: 3; } #energy { order: 4; } #dev { order: 5; } #log { order: 6; } #auto { order: 7; }
+  header { height: auto; min-height: 56px; padding: 8px 0; flex-wrap: wrap; }
+  .meta { gap: 8px; flex-wrap: wrap; }
+  .meta span { white-space: normal; }
+  .card { padding: 16px; }
+  .stat .big { font-size: 28px; line-height: 36px; }
+  .stat .big em { display: block; margin-left: 0; font-size: 14px; line-height: 20px; }
+  .tg, .seg button { min-height: 40px; }
+  .slot .vals { display: none; }
+  .slot { padding: 0 8px; gap: 4px; flex-direction: column; justify-content: center; align-items: flex-start; }
+  .slot .tm { font-size: 12px; line-height: 16px; }
+  .slot .lb { font-size: 13px; line-height: 16px; }
+  .log li { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "dev chg" "ts cause"; gap: 0 12px; padding: 8px 0; }
+  .log li.hd { display: none; }
+  .log .c-ts { grid-area: ts; font-size: 12px; line-height: 16px; } .log .c-dev { grid-area: dev; } .log .c-chg { grid-area: chg; text-align: right; } .log .c-cause { grid-area: cause; font-size: 12px; line-height: 16px; text-align: right; }
+}
+@media (prefers-reduced-motion: reduce) { .page.ready, .themebtn, .dbox.snap .rot, .tg .trk, .tg .trk i, .seg button { transition: none; } }
+</style>
+</head>
+<body>
+<div class="page" id="page">
+  <header>
+    <h1>집 현황</h1>
+    <div class="meta">
+      <span id="meta"></span>
+      <span id="conn" class="st bad" hidden><i class="dot bad"></i>연결 끊김</span>
+      <button class="themebtn" id="theme" type="button" aria-label="화면 테마 바꾸기">
+        <svg class="i" viewBox="0 0 24 24" id="theme-icon"></svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="notices"></div>
+
+  <section class="stats" id="stats" aria-label="요약"></section>
+
+  <section class="card" id="sched" aria-label="난방 시간표">
+    <h2><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>오늘 난방 시간표</h2>
+    <div class="band" id="band"></div>
+    <div class="nextline" id="nextline"></div>
+  </section>
+
+  <div class="grid">
+    <section class="card c8" id="chartcard">
+      <h2><svg class="i" viewBox="0 0 24 24"><path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/></svg>최근 24시간 실내 온도</h2>
+      <div class="legend" id="legend"></div>
+      <div id="chart" role="img" aria-label="최근 24시간 거실과 침실 실내 온도, 설정 온도, 난방 사용량"></div>
+    </section>
+    <section class="card c4" id="heat">
+      <h2><svg class="i" viewBox="0 0 24 24"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>난방</h2>
+      <div class="dials" id="dials"></div>
+    </section>
+    <section class="card c4" id="air">
+      <h2><svg class="i" viewBox="0 0 24 24"><path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/></svg>공기질</h2>
+      <ul class="rows" id="airrows"></ul>
+    </section>
+    <section class="card c12" id="airchart" aria-label="공기질과 기기 가동"><div id="air-island"></div></section>
+    <section class="card c4" id="energy">
+      <h2><svg class="i" viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>에너지와 물</h2>
+      <ul class="rows" id="energyrows"></ul>
+      <div class="mini"><svg id="mini" viewBox="0 0 192 40" preserveAspectRatio="none" role="img" aria-label="시간별 전기 사용량"></svg><div class="cap">시간별 전기 사용 · 최근 24시간</div></div>
+    </section>
+    <section class="card c4" id="dev">
+      <h2><svg class="i" viewBox="0 0 24 24"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>가전과 조명</h2>
+      <ul class="rows" id="devrows"></ul>
+    </section>
+    <section class="card c8" id="log">
+      <h2><svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>최근 제어 기록</h2>
+      <ul class="log" id="logrows"></ul>
+    </section>
+    <section class="card c4" id="vac">
+      <h2><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v3"/></svg>로봇청소기</h2>
+      <ul class="rows" id="vacrows"></ul>
+    </section>
+    <section class="card c4" id="auto">
+      <h2><svg class="i" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/></svg>자동화</h2>
+      <ul class="rows" id="autorows"></ul>
+    </section>
+  </div>
+</div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
+  var f = function (v, d) { return v == null || isNaN(v) ? '\u2014' : Number(v).toFixed(d); };
+  var deg = function (v) { return f(v, 1) + '\u00b0C'; };
+  var data = null, lastOk = 0;
+  var phone = window.matchMedia('(max-width: 699px)');
+
+  // theme
+  var SUN = '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>';
+  var MOON = '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>';
+  function isDark() {
+    var t = document.documentElement.getAttribute('data-theme');
+    return t ? t === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+  }
+  function paintTheme() { $('theme-icon').innerHTML = isDark() ? SUN : MOON; }
+  try { var saved = localStorage.getItem('dash-theme'); if (saved) document.documentElement.setAttribute('data-theme', saved); } catch (e) {}
+  $('theme').addEventListener('click', function () {
+    var next = isDark() ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    try { localStorage.setItem('dash-theme', next); } catch (e) {}
+    paintTheme(); if (data) drawCharts();
+  });
+  paintTheme();
+
+  function dot(cls) { return '<i class="dot ' + (cls || '') + '"></i>'; }
+  function st(on, onText, offText) { return '<span class="st ' + (on ? 'on' : '') + '">' + dot(on ? 'on' : '') + esc(on ? onText : offText) + '</span>'; }
+  function row(k, v) { return '<li><span class="k">' + k + '</span><span class="v">' + v + '</span></li>'; }
+  function delta(v) { return v == null ? '\u2014' : (v >= 0 ? '+' : '\u2212') + Math.abs(v).toFixed(1); }
+
+  function render(d) {
+    var rm = {}; d.rooms.forEach(function (r) { rm[r.id] = r; });
+    var el = d.energy.electric;
+    $('stats').innerHTML =
+      stat('거실 실내 온도', f(d.indoor.geosil, 1), '\u00b0C', '', '설정 ' + deg(rm['climate.geosil'].target) + ' \u00b7 ' + (rm['climate.geosil'].active ? '난방 중' : '꺼짐')) +
+      stat('침실1 실내 온도', f(d.indoor.cimsil1, 1), '\u00b0C', '', '설정 ' + deg(rm['climate.cimsil1'].target) + ' \u00b7 ' + (rm['climate.cimsil1'].active ? '난방 중' : '꺼짐')) +
+      stat('공기', f(d.air.co2, 0), 'ppm', d.air.co2_grade || '', 'PM2.5 거실 ' + f(d.air.pm25_living, 0) + ' \u00b7 침실 ' + f(d.air.pm25_bedroom, 0) + ' \u00b5g/m\u00b3') +
+      stat('오늘 전기', f(el.today, 1), 'kWh', '', (el.yesterday_same == null ? '어제 기록 없음' : '어제 같은 시각 대비 ' + delta(el.today - el.yesterday_same) + ' kWh'));
+
+    var n = [];
+    if (d.away.armed) n.push('<div class="notice">' + dot('on') + '부재 중' + (d.away.end ? ' \u00b7 귀가 ' + esc(d.away.end) : '') + '</div>');
+    if (d.down) n.push('<div class="notice">' + dot('bad') + '<span style="color:var(--neg)">COMMAX 연동 이상' + (d.down_list && d.down_list.length ? ' \u00b7 ' + esc(d.down_list.join(', ')) : '') + '</span></div>');
+    if (d.unavailable > 0) n.push('<div class="notice">' + dot('bad') + '<span style="color:var(--neg)">응답 없는 기기 ' + d.unavailable + '개 · ' + esc((d.dead || []).join(', ')) + '</span></div>');
+    $('notices').innerHTML = n.join('');
+
+    var s = d.schedule;
+    $('band').innerHTML = s.slots.map(function (x, i) {
+      var cur = i === s.index;
+      var vals = x.targets ? Object.keys(x.targets).slice(0, 2).map(function (k) { return k + ' ' + x.targets[k]; }).join(' \u00b7 ') : '';
+      return '<div class="slot' + (cur ? ' cur' : '') + '"><span class="tm">' + esc(x.at) + '</span><span class="lb">' + esc(x.label) + '</span>' +
+        (vals ? '<span class="vals">' + esc(vals) + '</span>' : '') +
+        (cur ? '<i class="tick" style="left:' + Math.round(s.frac * 100) + '%"></i>' : '') + '</div>';
+    }).join('');
+    var nx = s.next, tg = nx.targets ? Object.keys(nx.targets).slice(0, 2).map(function (k) { return k + ' ' + nx.targets[k]; }).join(' \u00b7 ') : '';
+    $('nextline').innerHTML = (s.enabled ? '' : '<span class="st">' + dot() + '시간표 꺼짐</span> \u00b7 ') +
+      '다음 <b>' + (nx.tomorrow ? '내일 ' : '') + esc(nx.at) + ' ' + esc(nx.label) + '</b>' + (tg ? ' ' + esc(tg) : '');
+
+    paintDials(d);
+
+    var a = d.air;
+    var venting = cur('vent', a.fan_key), pOn = cur('purifier_power', a.purifier_on), pSp = cur('purifier_speed', a.purifier_speed);
+    $('airrows').innerHTML =
+      row('CO2', f(a.co2, 0) + '<small>ppm</small> &nbsp; ' + esc(a.co2_grade || '')) +
+      row('PM2.5 거실', f(a.pm25_living, 0) + '<small>\u00b5g/m\u00b3</small> &nbsp; ' + esc(a.pm25_living_grade || '')) +
+      row('PM2.5 침실', f(a.pm25_bedroom, 0) + '<small>\u00b5g/m\u00b3</small> &nbsp; ' + esc(a.pm25_bedroom_grade || '')) +
+      row('PM2.5 바깥', f(a.pm25_outdoor, 0) + '<small>\u00b5g/m\u00b3</small> &nbsp; ' + esc(a.pm25_outdoor_grade || '')) +
+      row('습도', f(d.indoor.humidity, 0) + '<small>%</small>') +
+      row('환기' + (a.fan_on ? ' <small style="margin:0;color:var(--t3);font-size:12px">' + f(a.fan_pct, 0) + '%</small>' : ''),
+          ctl('vent', [['off', '꺼짐'], ['low', '약'], ['mid', '중'], ['high', '강']], venting, function (v) { return {kind: 'vent', level: v}; }, true)) +
+      row('공기청정기', '<span class="ctl-v">' + fbSpan('purifier_power') + toggle('purifier_power', pOn, '공기청정기 전원', {kind: 'purifier_power', on: !pOn}, !pOn) + '</span>') +
+      row('청정기 속도', ctl('purifier_speed', [['low', '약'], ['mid', '중'], ['high', '강'], ['power', '터보']], pSp, function (v) { return {kind: 'purifier_speed', speed: v}; }, pOn));
+
+    var vc = d.vacuum || {};
+    var vs = cur('vacuum', vc.state);
+    var vbad = vs === 'error' || !!vc.error;
+    var canStart = vs === 'docked' || vs === 'idle', canDock = vs === 'cleaning' || vs === 'paused' || vs === 'idle';
+    function vbtn(label, body, pv, ok) {
+      var a = btnAttrs('vacuum', pv, body);
+      if (!ok && a.indexOf('aria-disabled') < 0) a += ' aria-disabled="true"';
+      return '<button type="button" aria-pressed="false"' + a + '>' + esc(label) + '</button>';
+    }
+    $('vacrows').innerHTML =
+      row('상태', '<span class="st ' + (vbad ? 'bad' : (vs === 'cleaning' || vs === 'returning' ? 'on' : '')) + '">' + dot(vbad ? 'bad' : (vs === 'cleaning' || vs === 'returning' ? 'on' : '')) + esc(vc.error ? '오류 ' + vc.error : (vs === vc.state ? vc.label : ({cleaning: '청소 중', returning: '복귀 중'}[vs] || vs || '알 수 없음'))) + '</span>') +
+      row('배터리', f(vc.battery, 0) + '<small>%</small>') +
+      row('스테이션', esc(vc.station || '—')) +
+      row('마지막 청소', vc.area == null && vc.duration == null ? '—' : f(vc.area, 0) + '<small>m²</small> · ' + f(vc.duration, 0) + '<small>분</small>') +
+      // shortcut: hardcoded, update with n95/ha-config/packages/vacuum.yaml schedule
+      row('정기 작업', '월·목 13:00 <small>흡입+물걸레</small> · 화·수·금 13:00 <small>흡입(최강)</small>') +
+      row('다음 물걸레 청소', esc(vc.next_clean || '—')) +
+      row('작업', '<span class="ctl-v">' + fbSpan('vacuum') + '<span class="seg" role="group" aria-label="로봇청소기 작업">' +
+        vbtn('청소 시작', {kind: 'vacuum', action: 'start'}, 'cleaning', canStart) +
+        vbtn('충전대로', {kind: 'vacuum', action: 'dock'}, 'returning', canDock) + '</span></span>');
+
+    var e = d.energy;
+    function u(o, dg, unit) { return f(o.today, dg) + '<small>' + unit + '</small>'; }
+    $('energyrows').innerHTML =
+      row('현재 전력', f(e.power_w, 0) + '<small>W</small>') +
+      row('오늘 전기', u(e.electric, 1, 'kWh')) +
+      row('오늘 난방', u(e.heating, 1, 'kWh')) +
+      row('오늘 수도', u(e.water, 2, 'm\u00b3')) +
+      row('오늘 온수', u(e.warm_water, 2, 'm\u00b3')) +
+      row('오늘 가스', u(e.gas, 2, 'm\u00b3'));
+
+    var geoOn = false;
+    $('devrows').innerHTML = d.lights.map(function (l) {
+      var on = cur('light:' + l.key, l.on);
+      if (l.key === 'geosildeung') geoOn = on;
+      var h = row(esc(l.name), '<span class="ctl-v">' + fbSpan('light:' + l.key) + toggle('light:' + l.key, on, l.name + ' 전원', {kind: 'light', name: l.key, on: !on}, !on) + '</span>');
+      if (l.key === 'geosildeung') h += row('거실등 밝기', ctl('brightness', [[1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5']], cur('brightness', d.light_level), function (v) { return {kind: 'brightness', level: v}; }, geoOn));
+      return h;
+    }).join('') +
+      '<li class="grp">가전</li>' +
+      d.appliances.map(function (x) { return row(esc(x.name), st(x.active, x.state, x.state)); }).join('') +
+      '<li class="grp">냉장고</li>' +
+      row('냉장 \u00b7 냉동', f(d.fridge.fridge, 0) + ' \u00b7 ' + f(d.fridge.freezer, 0) + '<small>\u00b0C</small>') +
+      row('문', st(d.fridge.door_open, '열림', '닫힘'));
+
+    renderLog();
+    $('autorows').innerHTML = d.automations.map(function (x) {
+      return row(esc(x.name), '<span class="st ' + (x.state === 'on' ? '' : 'bad') + '">' + dot(x.state === 'on' ? '' : 'bad') + (x.state === 'on' ? '켜짐' : '꺼짐') + '</span>' +
+        '<small style="display:block;margin:0">' + (x.last ? esc(x.last) : '기록 없음') + '</small>');
+    }).join('');
+
+    var m = d.now.match(/(\d\d:\d\d)$/);
+    $('meta').textContent = d.now + ' \u00b7 바깥 ' + deg(d.outside.temp) + (d.outside.label ? ' ' + d.outside.label : '') + ' \u00b7 ';
+    drawCharts();
+    tickAge();
+  }
+
+  function stat(lb, big, unit, extra, sub) {
+    return '<div class="card stat"><div class="lb">' + esc(lb) + '</div><div class="big">' + esc(big) + '<small>' + esc(unit) + '</small>' + (extra ? '<em>' + esc(extra) + '</em>' : '') + '</div><div class="sub">' + esc(sub) + '</div></div>';
+  }
+
+  function renderLog() {
+    if (!data) return;
+    var rows = data.log.slice(0, phone.matches ? 8 : 20);
+    $('logrows').innerHTML = rows.length ?
+      '<li class="hd"><span>시각</span><span>기기</span><span>변경</span><span>원인</span></li>' + rows.map(function (r) {
+        return '<li><span class="c-ts mut">' + esc(r.ts) + '</span><span class="c-dev">' + esc(r.name) + '</span><span class="c-chg">' + esc(r.old) + ' \u2192 ' + esc(r.new) + '</span><span class="c-cause mut">' + esc(r.cause) + '</span></li>';
+      }).join('') : '<li class="empty">기록 없음</li>';
+  }
+
+  function tickAge() {
+    if (!data) return;
+    var s = Math.max(0, Math.round((Date.now() - lastOk) / 1000));
+    var base = $('meta').textContent.replace(/ \u00b7 (갱신 .*)?$/, ' \u00b7 ');
+    $('meta').textContent = base + '갱신 ' + (s < 60 ? s + '초 전' : Math.floor(s / 60) + '분 전');
+  }
+
+  // ---------- controls ----------
+  var pend = {}, busy = {}, flashT = {}, errT = {}, reloadT = null;
+  var PEND_MS = 360000;
+  function cur(key, serverVal) {
+    var p = pend[key];
+    if (!p) return serverVal;
+    if (p.val === serverVal) { delete pend[key]; return serverVal; }
+    if (Date.now() - p.t > PEND_MS) { p.stale = true; return serverVal; }
+    return p.val;
+  }
+  function fbSpan(key) { return '<span class="fb" data-fb="' + esc(key) + '"></span>'; }
+  function paintFb() {
+    var els = document.querySelectorAll('[data-fb]');
+    for (var i = 0; i < els.length; i++) {
+      var key = els[i].getAttribute('data-fb'), t = '', c = 'fb' + (els[i].classList.contains('dsub') ? ' dsub' : '');
+      var p = pend[key];
+      if (errT[key]) { t = errT[key]; c += ' bad'; }
+      else if (flashT[key]) { t = flashT[key]; }
+      else if (p && p.stale) { t = '반영 안 됨 · 다시 시도'; c += ' bad'; }
+      else if (p) { t = '반영 대기' + (p.show ? ' ' + p.show : ''); c += ' pend'; }
+      els[i].className = c; els[i].textContent = t;
+    }
+  }
+  function btnAttrs(key, pv, body) {
+    var dis = busy[key];
+    return ' data-id="' + esc(key + ':' + pv) + '" data-key="' + esc(key) + '" data-pv="' + esc(JSON.stringify(pv)) + '" data-body="' + esc(JSON.stringify(body)) + '"' + (dis ? ' aria-disabled="true"' : '');
+  }
+  function toggle(key, on, label, body, pv) {
+    return '<button type="button" class="tg" role="switch" aria-checked="' + (on ? 'true' : 'false') + '" aria-label="' + esc(label) + '"' + btnAttrs(key, pv, body) + '><span class="trk"><i></i></span></button>';
+  }
+  function ctl(key, opts, curVal, bodyFn, enabled) {
+    var h = '<span class="ctl-v">' + fbSpan(key) + '<span class="seg" role="group" aria-label="' + esc(key) + '">';
+    opts.forEach(function (o) {
+      var a = btnAttrs(key, o[0], bodyFn(o[0]));
+      if (!enabled && a.indexOf('aria-disabled') < 0) a += ' aria-disabled="true"';
+      h += '<button type="button" aria-pressed="' + (o[0] === curVal ? 'true' : 'false') + '"' + a + '>' + esc(o[1]) + '</button>';
+    });
+    return h + '</span></span>';
+  }
+  function repaint() {
+    var a = document.activeElement, id = a && a.getAttribute ? a.getAttribute('data-id') : null;
+    if (data) render(data);
+    if (id) { var n = document.querySelector('[data-id="' + id.replace(/"/g, '\\"') + '"]'); if (n && n !== document.activeElement) n.focus(); }
+  }
+  function send(key, body, pv, show) {
+    if (busy[key]) return;
+    busy[key] = true; delete errT[key]; delete flashT[key];
+    pend[key] = {val: pv, t: Date.now(), show: show};
+    repaint();
+    fetch('/api/control', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Dash': '1'}, body: JSON.stringify(body)})
+      .then(function (r) { return r.json().catch(function () { return {ok: false, msg: '응답 오류'}; }).then(function (j) { j.ok = j.ok && r.ok; return j; }); })
+      .catch(function () { return {ok: false, msg: '연결 끊김'}; })
+      .then(function (j) {
+        busy[key] = false;
+        if (j.ok) {
+          var same = j.msg === '이미 그 상태';
+          if (same) delete pend[key];
+          flashT[key] = same ? j.msg : '전송';
+          setTimeout(function () { delete flashT[key]; paintFb(); }, 1500);
+          clearTimeout(reloadT); reloadT = setTimeout(load, 10000);
+        } else { delete pend[key]; errT[key] = j.msg || '실패'; }
+        repaint();
+      });
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('[data-body]') : null;
+    if (!b || b.getAttribute('aria-disabled') === 'true') return;
+    send(b.getAttribute('data-key'), JSON.parse(b.getAttribute('data-body')), JSON.parse(b.getAttribute('data-pv')));
+  });
+
+  // ---------- heating dials ----------
+  var TMIN = 15, TMAX = 26, A0 = -120, SPAN = 240, CX = 76, CY = 76;
+  var dialState = {};   // key -> {val, drag, timer, name, rm}
+  function ang(v) { return A0 + (Math.min(TMAX, Math.max(TMIN, v)) - TMIN) / (TMAX - TMIN) * SPAN; }
+  function pt(a, r) { var t = a * Math.PI / 180; return [CX + r * Math.sin(t), CY - r * Math.cos(t)]; }
+  function xy(p) { return p[0].toFixed(2) + ' ' + p[1].toFixed(2); }
+  function arc(a1, r) {
+    if (a1 <= A0 + 0.01) return '';
+    return 'M' + xy(pt(A0, r)) + 'A' + r + ' ' + r + ' 0 ' + ((a1 - A0) > 180 ? 1 : 0) + ' 1 ' + xy(pt(a1, r));
+  }
+  function dialSvg(k) {
+    var t = '', i, v, a, len, p1, p2;
+    for (i = 0; i <= 22; i++) {
+      v = TMIN + i * 0.5; a = ang(v);
+      len = (v % 5 === 0) ? 8 : (v % 1 === 0) ? 5 : 3;
+      p1 = pt(a, 68); p2 = pt(a, 68 - len);
+      t += '<line x1="' + p1[0].toFixed(2) + '" y1="' + p1[1].toFixed(2) + '" x2="' + p2[0].toFixed(2) + '" y2="' + p2[1].toFixed(2) + '" stroke="' + (v % 5 === 0 ? 'var(--t2)' : 'var(--t3)') + '" stroke-width="' + (v % 5 === 0 ? 1.5 : 1) + '" stroke-linecap="round"' + (v % 1 === 0 ? '' : ' opacity=".7"') + '/>';
+    }
+    [15, 20, 25].forEach(function (nv) { var q = pt(ang(nv), 46); t += '<text x="' + q[0].toFixed(1) + '" y="' + (q[1] + 4.5).toFixed(1) + '" text-anchor="middle">' + nv + '</text>'; });
+    for (i = 0; i < 60; i++) { p1 = pt(i * 6, 38); p2 = pt(i * 6, 35.5); t += '<line x1="' + p1[0].toFixed(1) + '" y1="' + p1[1].toFixed(1) + '" x2="' + p2[0].toFixed(1) + '" y2="' + p2[1].toFixed(1) + '" stroke="var(--kline)" stroke-width=".75"/>'; }
+    var gid = 'kg-' + k;
+    return '<svg viewBox="0 0 152 152" aria-hidden="true"><defs><radialGradient id="' + gid + '" cx=".4" cy=".32" r=".85"><stop offset="0" style="stop-color:var(--k1)"/><stop offset="1" style="stop-color:var(--k2)"/></radialGradient></defs>' +
+      '<path d="' + arc(A0 + SPAN, 57) + '" fill="none" stroke="var(--hair)" stroke-width="3" stroke-linecap="round"/>' +
+      '<path class="arc" d="" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round"/>' + t +
+      '<g class="rot cr"><path d="M76 5.5L72.4 .5L79.6 .5Z" fill="var(--t2)"/></g>' +
+      '<g class="knob"><circle cx="76" cy="76" r="38" fill="url(#' + gid + ')" stroke="var(--kline)" stroke-width="1"/></g>' +
+      '<g class="rot kr"><line x1="76" y1="40.5" x2="76" y2="47" stroke="var(--t1)" stroke-width="2.5" stroke-linecap="round"/></g>' +
+      '<text class="dn" x="76" y="85.5" text-anchor="middle"></text>' +
+      '<text class="cur" x="76" y="147" text-anchor="middle"></text></svg>';
+  }
+  function snapVal(v) { return Math.min(TMAX, Math.max(TMIN, Math.round(v))); }
+  function fmtT(v) { return v.toFixed(1); }
+
+  function buildDials(d) {
+    var box = $('dials');
+    box.innerHTML = '';
+    d.rooms.forEach(function (r) {
+      var k = r.key;
+      dialState[k] = {val: null, drag: false, timer: null, name: r.name, rm: r};
+      var el = document.createElement('div');
+      el.className = 'dial'; el.setAttribute('data-room', k);
+      el.innerHTML = '<div class="dbox" role="slider" tabindex="0" aria-valuemin="15" aria-valuemax="26">' + dialSvg(k) + '</div>' +
+        '<div class="dcap"><span class="nm">' + esc(r.name) + '</span><span class="tgslot"></span></div>' +
+        '<span class="fb dsub" data-fb="heat_temp:' + k + '"></span>';
+      box.appendChild(el);
+      wireDial(el.querySelector('.dbox'), k);
+    });
+  }
+
+  function paintDial(k) {
+    var s = dialState[k], r = s.rm, el = $('dials').querySelector('[data-room="' + k + '"]');
+    var box = el.querySelector('.dbox');
+    var on = cur('heat_mode:' + k, r.active);
+    var live = !!(r.active && on);
+    if (!s.drag && !s.timer && !busy['heat_temp:' + k]) {
+      s.val = cur('heat_temp:' + k, r.target);
+      if (s.val == null || isNaN(s.val)) s.val = snapVal(r.current == null ? 20 : r.current);
+    }
+    var v = snapVal(Number(s.val));
+    var a = ang(v);
+    box.classList.toggle('off', !live);
+    box.setAttribute('aria-disabled', live ? 'false' : 'true');
+    box.tabIndex = live ? 0 : -1;
+    box.setAttribute('aria-valuenow', live ? v : '');
+    box.setAttribute('aria-valuetext', live ? s.name + ' 설정 ' + fmtT(v) + '도' : s.name + ' 난방 꺼짐');
+    box.setAttribute('aria-label', s.name + ' 설정 온도');
+    box.querySelector('.arc').setAttribute('d', live ? arc(a, 57) : '');
+    box.querySelector('.kr').style.transform = 'rotate(' + a + 'deg)';
+    box.querySelector('.kr').style.visibility = live ? 'visible' : 'hidden';
+    var dn = box.querySelector('.dn');
+    dn.textContent = live ? fmtT(v) : '꺼짐';
+    dn.setAttribute('class', 'dn' + (live ? '' : ' offtxt'));
+    box.querySelector('.cur').textContent = '현재 ' + deg(r.current);
+    var cr = box.querySelector('.cr');
+    if (r.current != null && !isNaN(r.current)) { cr.style.transform = 'rotate(' + ang(r.current) + 'deg)'; cr.style.visibility = 'visible'; }
+    else cr.style.visibility = 'hidden';
+    var slot = el.querySelector('.tgslot');
+    var tg = toggle('heat_mode:' + k, on, s.name + ' 난방 전원', {kind: 'heat_mode', room: k, on: !on}, !on);
+    if (slot.getAttribute('data-h') !== tg) {
+      var had = document.activeElement && slot.contains(document.activeElement);
+      slot.innerHTML = tg; slot.setAttribute('data-h', tg);
+      if (had) { var nb = slot.querySelector('button'); if (nb) nb.focus(); }
+    }
+    paintFb();
+  }
+
+  function paintDials(d) {
+    if (!$('dials').firstChild) buildDials(d);
+    d.rooms.forEach(function (r) { if (dialState[r.key]) { dialState[r.key].rm = r; paintDial(r.key); } });
+  }
+
+  function setVal(k, v, schedule) {
+    var s = dialState[k];
+    v = snapVal(v);
+    if (s.val === v && !schedule) return;
+    s.val = v;
+    if (schedule) armSend(k);
+    paintDial(k);
+  }
+  function armSend(k) {
+    var s = dialState[k];
+    clearTimeout(s.timer);
+    s.timer = setTimeout(function () {
+      s.timer = null;
+      var key = 'heat_temp:' + k, v = snapVal(s.val);
+      if (busy[key]) { armSend(k); return; }
+      if (s.rm.target === v) { delete pend[key]; paintDial(k); return; }
+      send(key, {kind: 'heat_temp', room: k, temp: v}, v, fmtT(v) + '°C');
+    }, 1200);
+  }
+
+  function wireDial(box, k) {
+    var s = dialState[k];
+    function live() { return s.rm.active && cur('heat_mode:' + k, s.rm.active); }
+    function fromPointer(e) {
+      var rc = box.getBoundingClientRect();
+      var dx = e.clientX - (rc.left + rc.width / 2), dy = e.clientY - (rc.top + rc.height / 2);
+      var a = Math.atan2(dx, -dy) * 180 / Math.PI;
+      if (Math.abs(a) > 120) a = ang(Number(s.val)) > 0 ? 120 : -120;   // dead zone: keep the end the knob was nearer to
+      return TMIN + (a - A0) / SPAN * (TMAX - TMIN);
+    }
+    box.addEventListener('pointerdown', function (e) {
+      if (!live() || (e.button != null && e.button > 0)) return;
+      s.drag = true; clearTimeout(s.timer); s.timer = null;
+      box.classList.add('drag'); box.classList.remove('snap');
+      try { box.setPointerCapture(e.pointerId); } catch (x) {}
+      box.focus({preventScroll: true});
+      setVal(k, fromPointer(e), false);
+      e.preventDefault();
+    });
+    box.addEventListener('pointermove', function (e) { if (s.drag) setVal(k, fromPointer(e), false); });
+    function end(e) {
+      if (!s.drag) return;
+      s.drag = false; box.classList.remove('drag'); box.classList.add('snap');
+      try { box.releasePointerCapture(e.pointerId); } catch (x) {}
+      armSend(k);
+    }
+    box.addEventListener('pointerup', end);
+    box.addEventListener('pointercancel', end);
+    box.addEventListener('wheel', function (e) {
+      if (document.activeElement !== box || !live()) return;   // only when focused: page scroll must not change the heating
+      e.preventDefault();
+      box.classList.add('snap');
+      setVal(k, Number(s.val) + (e.deltaY < 0 ? 1 : -1), true);
+    }, {passive: false});
+    box.addEventListener('keydown', function (e) {
+      if (!live()) return;
+      var d = {ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -1, PageUp: 1}[e.key];
+      if (d == null) return;
+      e.preventDefault();
+      box.classList.add('snap');
+      setVal(k, Number(s.val) + d, true);
+    });
+  }
+
+  // charts
+  var NS = 'http://www.w3.org/2000/svg';
+  function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+  function drawCharts() { drawMain(); drawMini(); }
+
+  function drawMain() {
+    var ch = data.chart, box = $('chart');
+    var W = Math.max(280, box.clientWidth), H = phone.matches ? 220 : 320;
+    var padL = 40, padR = 8, padT = 8, padB = 24, barH = phone.matches ? 40 : 56, gap = 12;
+    var top = padT, bot = H - padB - barH - gap, n = ch.labels.length, step = (W - padL - padR) / n;
+    var all = [].concat(ch.geosil, ch.cimsil1, ch.geosil_set, ch.cimsil1_set).filter(function (v) { return v != null; });
+    var lo = Math.floor(Math.min.apply(null, all.length ? all : [18])) - 1, hi = Math.ceil(Math.max.apply(null, all.length ? all : [24])) + 1;
+    var st3 = Math.max(1, Math.ceil((hi - lo) / 3)); hi = lo + st3 * 3;
+    var X = function (i) { return padL + (i + 0.5) * step; };
+    var Y = function (v) { return top + (bot - top) * (hi - v) / (hi - lo); };
+    var acc = css('--accent'), t2 = css('--t2'), hair = css('--hair'), bar = css('--bar'), t3 = css('--t3');
+    var out = '';
+    for (var k = 0; k <= 3; k++) {
+      var gv = lo + k * st3, gy = Y(gv);
+      out += '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + gy + '" y2="' + gy + '" stroke="' + hair + '"/><text x="' + (padL - 8) + '" y="' + (gy + 4) + '" text-anchor="end">' + gv + '\u00b0</text>';
+    }
+    // heating bars
+    var mk = Math.max(0.5, Math.max.apply(null, ch.heat_kwh.map(function (v) { return v || 0; })));
+    var by = H - padB;
+    out += '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + by + '" y2="' + by + '" stroke="' + hair + '"/>';
+    ch.heat_kwh.forEach(function (v, i) {
+      if (!v) return;
+      var h = Math.max(1, barH * v / mk), bw = Math.max(2, step * 0.6);
+      out += '<rect x="' + (X(i) - bw / 2) + '" y="' + (by - h) + '" width="' + bw + '" height="' + h + '" rx="2" fill="' + bar + '"/>';
+    });
+    function line(arr, color, w, dash, stepped) {
+      var p = '', prev = null;
+      arr.forEach(function (v, i) {
+        if (v == null) { prev = null; return; }
+        if (stepped) {
+          var xl = X(i) - step / 2, xr = X(i) + step / 2;
+          p += (prev == null ? 'M' : 'L') + xl + ' ' + Y(v) + 'L' + xr + ' ' + Y(v);
+        } else p += (prev == null ? 'M' : 'L') + X(i) + ' ' + Y(v);
+        prev = v;
+      });
+      return p ? '<path d="' + p + '" fill="none" stroke="' + color + '" stroke-width="' + w + '" stroke-linejoin="round" stroke-linecap="round"' + (dash ? ' stroke-dasharray="4 4" opacity=".7"' : '') + '/>' : '';
+    }
+    out += line(ch.geosil_set, acc, 1.5, true, true) + line(ch.cimsil1_set, t2, 1.5, true, true);
+    out += line(ch.cimsil1, t2, 2, false, false) + line(ch.geosil, acc, 2, false, false);
+    [[ch.cimsil1, t2], [ch.geosil, acc]].forEach(function (s) {
+      for (var i = n - 1; i >= 0; i--) if (s[0][i] != null) { out += '<circle cx="' + X(i) + '" cy="' + Y(s[0][i]) + '" r="3" fill="' + s[1] + '"/>'; break; }
+    });
+    // x labels + now
+    var mins = parseInt((data.now.match(/:(\d\d)$/) || [0, 0])[1], 10);
+    var nowX = padL + (n - 1 + mins / 60) * step, every = phone.matches || W < 500 ? 6 : 4;
+    ch.labels.forEach(function (l, i) {
+      if (i % every === 0 && (n - 1 - i) * step > 40) out += '<text x="' + X(i) + '" y="' + (H - 6) + '" text-anchor="middle">' + l + '\uc2dc</text>';
+    });
+    out += '<line x1="' + nowX + '" x2="' + nowX + '" y1="' + top + '" y2="' + by + '" stroke="' + t3 + '" stroke-opacity=".5"/>';
+    out += '<text x="' + Math.min(nowX + 4, W - 4) + '" y="' + (H - 6) + '" text-anchor="end" style="fill:var(--accent-text)">지금</text>';
+    box.innerHTML = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '">' + out + '</svg>';
+    $('legend').innerHTML = '<span><i style="--c:' + acc + '"></i>거실</span><span><i style="--c:' + t2 + '"></i>침실1</span><span><i class="dash" style="--c:' + t2 + '"></i>설정 온도</span><span><i class="box"></i>난방 kWh</span>';
+  }
+
+  function drawMini() {
+    var arr = data.energy.hourly_electric, mx = Math.max(0.1, Math.max.apply(null, arr.map(function (v) { return v || 0; }))), o = '';
+    var last = arr.length - 1;
+    arr.forEach(function (v, i) {
+      if (v == null) return;
+      var h = Math.max(1, 38 * v / mx);
+      o += '<rect x="' + (i * 8 + 1) + '" y="' + (40 - h) + '" width="6" height="' + h + '" fill="' + (i === last ? css('--accent') : css('--bar')) + '"/>';
+    });
+    $('mini').innerHTML = o;
+  }
+
+  function load() {
+    fetch('/api/dashboard', {cache: 'no-store'}).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }).then(function (d) {
+      data = d; lastOk = Date.now(); $('conn').hidden = true; render(d);
+      $('page').classList.add('ready');
+    }).catch(function () {
+      $('conn').hidden = false; $('page').classList.add('ready');
+    });
+  }
+  var rt; window.addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(function () { if (data) drawCharts(); }, 120); });
+  phone.addEventListener('change', function () { renderLog(); if (data) drawCharts(); });
+  setInterval(load, 60000); setInterval(tickAge, 10000);
+  load();
+})();
+</script>
+<script defer src="/vendor/react.production.min.js" onerror="var e=document.getElementById('air-island');if(e)e.innerHTML='<span class=&quot;dot bad&quot;></span>차트를 불러오지 못함'"></script>
+<script defer src="/vendor/react-dom.production.min.js" onerror="var e=document.getElementById('air-island');if(e)e.innerHTML='<span class=&quot;dot bad&quot;></span>차트를 불러오지 못함'"></script>
+<script defer src="/vendor/prop-types.min.js" onerror="var e=document.getElementById('air-island');if(e)e.innerHTML='<span class=&quot;dot bad&quot;></span>차트를 불러오지 못함'"></script>
+<script defer src="/vendor/Recharts.js" onerror="var e=document.getElementById('air-island');if(e)e.innerHTML='<span class=&quot;dot bad&quot;></span>차트를 불러오지 못함'"></script>
+<script defer src="/air-island.js" onerror="var e=document.getElementById('air-island');if(e)e.innerHTML='<span class=&quot;dot bad&quot;></span>차트를 불러오지 못함'"></script>
+</body>
+</html>

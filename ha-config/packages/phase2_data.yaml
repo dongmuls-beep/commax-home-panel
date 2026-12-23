@@ -1,0 +1,187 @@
+# Phase 2: 검침 kWh 적분, 누적 미터 보호, 설정 온도 이력, COMMAX 끊김 알림.
+# 배포 경로: ~/homeassistant/ha-config/packages/ (configuration.yaml의 packages로 로드)
+
+homeassistant:
+  customize:
+    # D-P2-01이 total_increasing을 정했고 integration 기본값은 total이다(새 센서라 통계 메타 불일치 없음).
+    sensor.electric_energy:
+      state_class: total_increasing
+    sensor.heating_energy:
+      state_class: total_increasing
+    sensor.water_volume: {device_class: water, state_class: total_increasing}
+    sensor.warm_water_volume: {device_class: water, state_class: total_increasing}
+    sensor.gas_volume: {device_class: gas, state_class: total_increasing}
+
+sensor:
+  - platform: integration
+    source: sensor.seumateu_miteoring01_electric_power # W
+    name: Electric Energy
+    unique_id: p2_electric_energy
+    unit_prefix: k
+    unit_time: h
+    round: 3
+    method: left
+  - platform: integration
+    source: sensor.seumateu_miteoring01_heating_power # kW
+    name: Heating Energy
+    unique_id: p2_heating_energy
+    unit_time: h
+    round: 3
+    method: left
+  # 수도/온수/가스 유량(m³/h) 적분 -> 누적 m³
+  - platform: integration
+    source: sensor.water_flow
+    name: Water Volume
+    unique_id: p3_water_volume
+    unit_time: h
+    round: 3
+    method: left
+    max_sub_interval: "00:05:00"
+  - platform: integration
+    source: sensor.warm_water_flow
+    name: Warm Water Volume
+    unique_id: p3_warm_water_volume
+    unit_time: h
+    round: 3
+    method: left
+    max_sub_interval: "00:05:00"
+  - platform: integration
+    source: sensor.gas_flow
+    name: Gas Volume
+    unique_id: p3_gas_volume
+    unit_time: h
+    round: 3
+    method: left
+    max_sub_interval: "00:05:00"
+
+template:
+  # 수도/온수/가스 원본 값은 누적 카운터가 아니라
+  # 순간 유량(m³/h 추정)이다. 유량 센서를 만들고 아래 integration으로 적분해 누적 m³를 얻는다.
+  # 90초 폴링이라 짧은 사용은 놓치므로 적분값은 하한 추정치다.
+  - sensor:
+      - name: 수도 유량
+        unique_id: p3_water_flow
+        default_entity_id: sensor.water_flow
+        unit_of_measurement: "m³/h"
+        device_class: volume_flow_rate
+        state_class: measurement
+        state: "{{ states('sensor.seumateu_miteoring01_water') | float(none) }}"
+        availability: "{{ states('sensor.seumateu_miteoring01_water') | is_number }}"
+      - name: 온수 유량
+        unique_id: p3_warm_water_flow
+        default_entity_id: sensor.warm_water_flow
+        unit_of_measurement: "m³/h"
+        device_class: volume_flow_rate
+        state_class: measurement
+        state: "{{ states('sensor.seumateu_miteoring01_warm_water') | float(none) }}"
+        availability: "{{ states('sensor.seumateu_miteoring01_warm_water') | is_number }}"
+      - name: 가스 유량
+        unique_id: p3_gas_flow
+        default_entity_id: sensor.gas_flow
+        unit_of_measurement: "m³/h"
+        device_class: volume_flow_rate
+        state_class: measurement
+        state: "{{ states('sensor.seumateu_miteoring01_gas') | float(none) }}"
+        availability: "{{ states('sensor.seumateu_miteoring01_gas') | is_number }}"
+
+  # DATA-05: 난방 설정 온도 이력
+      - name: 침실1 설정 온도
+        unique_id: p2_cimsil1_setpoint
+        default_entity_id: sensor.cimsil1_setpoint
+        device_class: temperature
+        unit_of_measurement: "°C"
+        state_class: measurement
+        availability: "{{ state_attr('climate.cimsil1', 'temperature') is number }}"
+        state: "{{ state_attr('climate.cimsil1', 'temperature') }}"
+      - name: 침실2 설정 온도
+        unique_id: p2_cimsil2_setpoint
+        default_entity_id: sensor.cimsil2_setpoint
+        device_class: temperature
+        unit_of_measurement: "°C"
+        state_class: measurement
+        availability: "{{ state_attr('climate.cimsil2', 'temperature') is number }}"
+        state: "{{ state_attr('climate.cimsil2', 'temperature') }}"
+      - name: 침실3 설정 온도
+        unique_id: p2_cimsil3_setpoint
+        default_entity_id: sensor.cimsil3_setpoint
+        device_class: temperature
+        unit_of_measurement: "°C"
+        state_class: measurement
+        availability: "{{ state_attr('climate.cimsil3', 'temperature') is number }}"
+        state: "{{ state_attr('climate.cimsil3', 'temperature') }}"
+      - name: 거실 설정 온도
+        unique_id: p2_geosil_setpoint
+        default_entity_id: sensor.geosil_setpoint
+        device_class: temperature
+        unit_of_measurement: "°C"
+        state_class: measurement
+        availability: "{{ state_attr('climate.geosil', 'temperature') is number }}"
+        state: "{{ state_attr('climate.geosil', 'temperature') }}"
+
+  # DATA-06: 통합이 언로드·비활성화·설정 실패이면 integration_entities가 빈 목록을 돌려주므로
+  # reject('has_value')만으로는 통합 전체 장애에서 off가 된다. 그래서 count == 0 분기를 둔다.
+  - binary_sensor:
+      - name: COMMAX 연동 이상
+        unique_id: p2_commax_down
+        default_entity_id: binary_sensor.commax_down
+        device_class: problem
+        # no delay_on: re-renders restart it, so a partial outage (other
+        # entities still updating) would never alert. 10 min is in the
+        # automation trigger (for:).
+        state: "{% set e = integration_entities('commax_iot') %}{{ e | count == 0 or e | reject('has_value') | list | count > 0 }}"
+        attributes:
+          down: "{{ integration_entities('commax_iot') | reject('has_value') | list }}"
+          entity_count: "{{ integration_entities('commax_iot') | count }}"
+
+automation:
+  - id: p2_commax_down_notify
+    alias: COMMAX 연동 이상 알림
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.commax_down
+        to: "on"
+        for: "00:10:00"
+        id: down
+      - trigger: state
+        entity_id: binary_sensor.commax_down
+        from: "on"
+        to: "off"
+        id: up
+    actions:
+      - choose:
+          - conditions: "{{ trigger.id == 'down' }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  notification_id: commax_down
+                  title: "🔌 COMMAX 연동 이상"
+                  message: >
+                    {% if state_attr('binary_sensor.commax_down', 'entity_count') | int(0) == 0 %}
+                    통합 미로드(엔티티 0개) — COMMAX 통합이 로드되지 않았거나 비활성화됨
+                    {% else %}
+                    10분 이상 값이 없는 엔티티 {{ state_attr('binary_sensor.commax_down', 'down') | count }}개:
+                    {{ state_attr('binary_sensor.commax_down', 'down') | join(', ') }}
+                    {% endif %}
+        default:
+          - action: persistent_notification.dismiss
+            data:
+              notification_id: commax_down
+
+  # 02-07 fix: after the integration is re-enabled the state template is not
+  # re-rendered on its own. Force a re-render once a minute while it is on.
+  # ponytail: up to 1 min recovery lag; drop this if HA tracks integration_entities.
+  - id: p2_commax_down_refresh
+    alias: COMMAX 끊김 센서 재평가
+    mode: single
+    triggers:
+      - trigger: time_pattern
+        minutes: "/1"
+    conditions:
+      - condition: state
+        entity_id: binary_sensor.commax_down
+        state: "on"
+    actions:
+      - action: homeassistant.update_entity
+        target:
+          entity_id: binary_sensor.commax_down

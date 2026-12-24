@@ -17,8 +17,8 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LLM_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
-# 1순위 lightning(빠름), 실패(429 한도·5xx·시간 초과) 시 ultra로 한 번 더
-MODELS = ["nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia/nemotron-3-ultra-550b-a55b"]
+# 1순위 lightning(빠름), 실패(429 한도·5xx·시간 초과) 시 super로 한 번 더
+MODELS = ["nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia/nemotron-3.5-super-vl-120b-a12b"]
 HA = os.environ.get("HA_URL", "http://homeassistant:8123")
 MAX_ROUNDS = 3
 

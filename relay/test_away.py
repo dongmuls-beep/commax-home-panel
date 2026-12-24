@@ -77,4 +77,14 @@ sent = []
 r.ha = lambda m, path, body=None: sent.append((path, body))
 r.away_apply_change(change(60 * 24, phase="preheat")[1])
 assert [b["entity_id"].split(".")[1] for _, b in sent] == ["away_type", "away_phase", "away_end"]
+
+# outdoor values in get_status: normal, then both sources gone
+_ha = r.ha
+_st = {"weather.jib": {"state": "partlycloudy", "attributes": {"temperature": -2.6}},
+       "sensor.outdoor_pm25": {"state": "68", "attributes": {}}}
+r.ha = lambda m, p, b=None: _st.get(p.rsplit("/", 1)[1], {"state": "off", "attributes": {}})
+assert r.run_tool("get_status", {})["바깥"] == {"날씨": "구름 조금", "온도(°C)": -2.6, "PM2.5(µg/m³)": 68, "PM2.5 등급": "나쁨"}
+_st.update({"weather.jib": {"state": "unavailable", "attributes": {}}, "sensor.outdoor_pm25": {"state": "unknown", "attributes": {}}})
+assert set(r.run_tool("get_status", {})["바깥"].values()) == {"값 없음"}
+r.ha = _ha
 print("SELFTEST_OK")

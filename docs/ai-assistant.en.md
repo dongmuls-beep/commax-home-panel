@@ -34,7 +34,7 @@ You do not need the Telegram chatbot or an NVIDIA API key. You do need `~/.ha_to
 
 | Tool | Purpose |
 |---|---|
-| `get_status` | Read air quality, ventilation, purifier, heating and lights |
+| `get_status` | Read air quality, ventilation, purifier, heating, lights, and current outdoor weather, temperature and PM2.5 |
 | `set_light`, `set_brightness` | Lights and brightness |
 | `set_vent`, `set_purifier` | Ventilation and purifier speed |
 | `set_heating` | Heating temperature, 15 to 26 °C |

@@ -41,6 +41,11 @@ KO = {"heat": "난방 중", "off": "꺼짐", "on": "켜짐", "low": "약", "mid"
 ATTR_KO = {"co2": "CO2(ppm)", "pm25": "거실 PM2.5", "pm25_bedroom": "침실 PM2.5",
            "percentage": "풍량(%)", "temperature": "설정 온도", "current_temperature": "현재 온도"}
 
+WEATHER_KO = {"clear-night": "맑음", "sunny": "맑음", "partlycloudy": "구름 조금", "cloudy": "흐림",
+              "rainy": "비", "pouring": "많은 비", "snowy": "눈", "snowy-rainy": "진눈깨비",
+              "fog": "안개", "windy": "바람", "lightning": "뇌우", "lightning-rainy": "뇌우",
+              "hail": "우박", "exceptional": "특이 날씨"}  # same as dash/server.py
+
 SYSTEM = ("너는 한 세대 집의 제어 도우미다. 짧은 한국어 평문으로 답한다(마크다운·별표 금지, 영어 상태값 금지). 도구에 없는 기기"
           "(가스 밸브, 도어락 등)는 제어할 수 없다고 답한다. 상태를 묻기 전에는 "
           "get_status를 부르지 않는다. 집을 비우는 기간 말을 들으면 away_draft로 시작·끝 시각만 넘긴다. "
@@ -68,13 +73,14 @@ SYSTEM += (" 방 이름을 말하며 청소하라는 말은 vacuum_clean(rooms=�
 SYSTEM += (" 조명 이름 없이 '불 꺼줘'라고 하면 get_status를 먼저 부르지 말고 곧바로 set_light(on=false)를 부른다(거실등부터).")
 SYSTEM += (" 청소 이력·청소 기록·최근 청소·언제 청소했어를 물으면 vacuum_history(일수를 말했을 때만 days, 예 '지난 3일 청소 기록'=days 3). "
            "청소기 상태·소모품은 vacuum_status.")
+SYSTEM += (" 바깥 날씨·바깥 온도·바깥 미세먼지를 물으면 get_status의 '바깥' 값으로 답한다. 지금 값만 있고 예보는 없다.")
 KST = timezone(timedelta(hours=9))
 WEEKDAY = "월화수목금토일"
 FMT = "%Y-%m-%d %H:%M"
 
 TOOLS = [
     {"type": "function", "function": {
-        "name": "get_status", "description": "제어 가능한 기기와 공기질의 현재 상태",
+        "name": "get_status", "description": "제어 가능한 기기, 실내 공기질, 바깥 날씨·온도·초미세먼지의 현재 상태",
         "parameters": {"type": "object", "properties": {}}}},
     {"type": "function", "function": {
         "name": "set_light", "description": "조명 켜기/끄기",
@@ -873,6 +879,25 @@ def vacuum_clean(rooms, suction=None, work_mode=None, water=None, count=None, re
     return out + " 실제로 시작했는지는 '청소기 상태'로 확인하세요."
 
 
+def outside():
+    """Current outdoor values; a broken source must not break the rest of get_status."""
+    out = {"날씨": "값 없음", "온도(°C)": "값 없음", "PM2.5(µg/m³)": "값 없음"}
+    try:
+        w = ha("GET", "/api/states/weather.jib")
+        out["날씨"] = WEATHER_KO.get(w["state"], "값 없음")
+        if w["attributes"].get("temperature") is not None:
+            out["온도(°C)"] = w["attributes"]["temperature"]
+    except Exception as e:
+        print("outside weather", type(e).__name__, flush=True)
+    try:
+        v = float(ha("GET", "/api/states/sensor.outdoor_pm25")["state"])
+        out["PM2.5(µg/m³)"] = round(v)
+        out["PM2.5 등급"] = "좋음" if v <= 15 else "보통" if v <= 35 else "나쁨" if v <= 75 else "매우 나쁨"
+    except Exception as e:  # "unknown" when AirKorea has been silent for 3 h
+        print("outside pm25", type(e).__name__, flush=True)
+    return out
+
+
 def run_tool(name, a, req_no=0):
     if name == "get_status":
         out = {}
@@ -880,6 +905,7 @@ def run_tool(name, a, req_no=0):
             s = ha("GET", "/api/states/" + e)
             out[label] = {"상태": KO.get(s["state"], s["state"]),
                           **{ATTR_KO[k]: v for k, v in s["attributes"].items() if k in ATTR_KO}}
+        out["바깥"] = outside()
         return out
     if name == "set_light":
         e = LIGHTS[a["name"]]

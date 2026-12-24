@@ -1,0 +1,234 @@
+# Weekly home report to Telegram: one message about last week (Monday 00:00 to
+# Monday 00:00 local) compared with the week before.
+# 90% rule: a value backed by less than 90% of the week is marked partial and
+# is not compared. No data is reported as no data, never as 0.
+# The sent mark (Monday of the week) is stored only after the send succeeded,
+# so a failed send is retried at the next full hour.
+# Test run by hand: run script.weekly_report without "scheduled". The title is
+# marked as a test and the real report of that week is still sent.
+
+input_text:
+  weekly_report_sent:
+    name: 주간 리포트 보낸 주
+    max: 20
+
+script:
+  weekly_report:
+    alias: 주간 집 리포트
+    mode: single
+    trace:
+      stored_traces: 1  # about 3,700 statistic rows per run
+    fields:
+      scheduled:
+        name: 정식 발송
+        description: 자동화가 보낼 때만 켠다. 끄면 [시험]으로 보내고 보낸 주를 기록하지 않는다.
+        default: false
+        selector:
+          boolean:
+    sequence:
+      - variables:
+          monday: "{{ (now().date() - timedelta(days=now().weekday())).isoformat() }}"
+          t_end: >-
+            {{ as_datetime(as_timestamp(now().replace(hour=0, minute=0, second=0, microsecond=0)
+               - timedelta(days=now().weekday()))).isoformat() }}
+          t_last: "{{ (as_datetime(t_end) - timedelta(days=7)).isoformat() }}"
+          t_prev: "{{ (as_datetime(t_end) - timedelta(days=14)).isoformat() }}"
+      - action: recorder.get_statistics
+        continue_on_error: true
+        data:
+          statistic_ids:
+            - sensor.electric_energy
+            - sensor.heating_energy
+            - sensor.water_volume
+            - sensor.warm_water_volume
+            - sensor.gas_volume
+            - sensor.geosil_temperature
+            - sensor.cimsil1_temperature
+            - sensor.gonggijil_senseo01_co2
+            - sensor.gonggijil_senseo01_pm2_5
+            - sensor.cimsil_gonggiceongjeonggi_pm2_5
+            - sensor.outdoor_pm25
+          period: hour
+          types: [change, mean, max]
+          start_time: "{{ t_prev }}"
+          end_time: "{{ t_end }}"
+          units: {energy: kWh, volume: m³}
+        response_variable: st
+      - action: recorder.get_history
+        continue_on_error: true
+        data:
+          entity_id:
+            - sensor.setagsil_setaggi_current_status
+            - sensor.setagsil_weositaweo_current_status
+            - sensor.jubang_siggiseceoggi_current_status
+            - sensor.cimsil_seutailreo_current_status
+            - input_boolean.leak_alerted
+          start_time: "{{ t_prev }}"
+          end_time: "{{ t_end }}"
+          allow_truncation: true
+        response_variable: hs
+      - variables:
+          body: |-
+            {%- set stats = (st | default({})).get('statistics', {}) -%}
+            {%- set hist = (hs | default({})).get('history', {}) -%}
+
+            {#- One statistic. Row start and t_last are both UTC ISO strings. -#}
+            {%- macro stat(label, id, kind, digits, unit, peak=false) -%}
+              {%- set ns = namespace(cur=[], prev=[], top=[]) -%}
+              {%- for r in stats.get(id, []) -%}
+                {%- set v = r.get(kind) -%}
+                {%- if is_number(v) -%}
+                  {%- if r.start >= t_last -%}
+                    {%- set ns.cur = ns.cur + [v | float] -%}
+                  {%- else -%}
+                    {%- set ns.prev = ns.prev + [v | float] -%}
+                  {%- endif -%}
+                {%- endif -%}
+                {%- if peak and r.start >= t_last and is_number(r.get('max')) -%}
+                  {%- set ns.top = ns.top + [r.get('max') | float] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {%- set n = ns.cur | count -%}
+              {%- if n == 0 -%}
+                {{ label }} 자료 없음
+              {%- else -%}
+                {%- set cur = ns.cur | sum if kind == 'change' else (ns.cur | sum) / n -%}
+                {{ label }}{{ ' 평균' if peak }} {{ ('%.' ~ digits ~ 'f') % cur }}{{ '' if unit == '°C' else ' ' }}{{ unit }}
+                {%- if n * 10 < 168 * 9 -%}
+                  {{ ' ' }}(일부 자료 {{ n * 100 // 168 }}%)
+                {%- elif (ns.prev | count) * 10 >= 168 * 9 -%}
+                  {%- set prev = ns.prev | sum if kind == 'change' else (ns.prev | sum) / (ns.prev | count) -%}
+                  {%- if kind != 'change' -%}
+                    {{ ' ' }}(전주보다 {{ ('%+.' ~ digits ~ 'f') % ((cur - prev) | round(digits) + 0.0) }})
+                  {%- elif prev > 0 -%}
+                    {{ ' ' }}(전주보다 {{ '%+d' % (((cur - prev) / prev * 100) | round | int) }}%)
+                  {%- endif -%}
+                {%- endif -%}
+                {%- if ns.top -%}
+                  , 최고 {{ ('%.' ~ digits ~ 'f') % (ns.top | max) }} {{ unit }}
+                {%- endif -%}
+              {%- endif -%}
+            {%- endmacro -%}
+
+            {#- Entries into the done state. The first row has no known previous
+                state; night_dry and wrinkle_care come after done. -#}
+            {%- macro cycles(id, done) -%}
+              {%- set lo = as_timestamp(t_prev) -%}
+              {%- set mid = as_timestamp(t_last) -%}
+              {%- set hi = as_timestamp(t_end) -%}
+              {%- set ns = namespace(last=none, cur=0, prev=0, cur_s=0, prev_s=0) -%}
+              {%- for r in hist.get(id, []) -%}
+                {%- if r.state not in ['unavailable', 'unknown'] -%}
+                  {%- set a = as_timestamp(r.start) -%}
+                  {%- set b = as_timestamp(r.end) -%}
+                  {%- set ns.prev_s = ns.prev_s + [[b, mid] | min - [a, lo] | max, 0] | max -%}
+                  {%- set ns.cur_s = ns.cur_s + [[b, hi] | min - [a, mid] | max, 0] | max -%}
+                  {%- if r.state not in ['night_dry', 'wrinkle_care'] -%}
+                    {%- if ns.last is not none and ns.last != done and r.state == done -%}
+                      {%- if r.start >= t_last -%}
+                        {%- set ns.cur = ns.cur + 1 -%}
+                      {%- else -%}
+                        {%- set ns.prev = ns.prev + 1 -%}
+                      {%- endif -%}
+                    {%- endif -%}
+                    {%- set ns.last = r.state -%}
+                  {%- endif -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ {'n': ns.cur, 'prev': ns.prev, 'none': ns.cur_s <= 0,
+                  'partial': ns.cur_s * 10 < 604800 * 9,
+                  'compare': ns.prev_s * 10 >= 604800 * 9} | to_json }}
+            {%- endmacro -%}
+
+            {%- set first = now().date() - timedelta(days=now().weekday() + 7) -%}
+            {%- set last = first + timedelta(days=6) -%}
+            {%- set ns = namespace(lines=[
+              first.month ~ '월 ' ~ first.day ~ '일 ~ ' ~ last.month ~ '월 ' ~ last.day ~ '일',
+              stat('⚡ 전기', 'sensor.electric_energy', 'change', 1, 'kWh'),
+              stat('♨️ 난방', 'sensor.heating_energy', 'change', 1, 'kWh'),
+              stat('🚰 수도', 'sensor.water_volume', 'change', 2, 'm³'),
+              stat('🚿 온수', 'sensor.warm_water_volume', 'change', 2, 'm³'),
+              stat('🔥 가스', 'sensor.gas_volume', 'change', 2, 'm³'),
+              stat('🌡️ 거실', 'sensor.geosil_temperature', 'mean', 1, '°C'),
+              stat('🌡️ 침실', 'sensor.cimsil1_temperature', 'mean', 1, '°C'),
+              stat('🫁 이산화탄소', 'sensor.gonggijil_senseo01_co2', 'mean', 0, 'ppm', true),
+              stat('😷 초미세먼지 거실', 'sensor.gonggijil_senseo01_pm2_5', 'mean', 0, 'µg/m³'),
+              stat('😷 초미세먼지 침실', 'sensor.cimsil_gonggiceongjeonggi_pm2_5', 'mean', 0, 'µg/m³'),
+              stat('😷 초미세먼지 바깥', 'sensor.outdoor_pm25', 'mean', 0, 'µg/m³')]) -%}
+
+            {%- for label, id, done in [
+              ('🧺 세탁기', 'sensor.setagsil_setaggi_current_status', 'end'),
+              ('🧺 워시타워', 'sensor.setagsil_weositaweo_current_status', 'end'),
+              ('🍽️ 식기세척기', 'sensor.jubang_siggiseceoggi_current_status', 'end'),
+              ('👔 스타일러', 'sensor.cimsil_seutailreo_current_status', 'complete')] -%}
+              {%- set c = cycles(id, done) | from_json -%}
+              {%- if c.none -%}
+                {%- set text = label ~ ' 자료 없음' -%}
+              {%- else -%}
+                {%- set text = label ~ ' ' ~ c.n ~ '회' ~ (' (일부 자료)' if c.partial
+                    else ' (전주 ' ~ c.prev ~ '회)' if c.compare else '') -%}
+              {%- endif -%}
+              {%- set ns.lines = ns.lines + [text] -%}
+            {%- endfor -%}
+
+            {#- This billing period's forecast from the electricity cost package. -#}
+            {%- set status = states('sensor.elec_status') -%}
+            {%- set bill = states('sensor.elec_bill') -%}
+            {%- set tier = states('sensor.elec_forecast_tier') -%}
+            {%- if status == 'ok' and is_number(bill) and is_number(tier) -%}
+              {%- set text = '💰 예상 요금 약 ' ~ '{:,}'.format((bill | int + 50) // 100 * 100)
+                  ~ '원 (' ~ (tier | int) ~ '단계, 추정)' -%}
+            {%- elif status == 'early' -%}
+              {%- set text = '💰 예상 요금: 검침 기간 초라 아직 없음' -%}
+            {%- elif status == 'input' -%}
+              {%- set text = '💰 예상 요금: 설정 확인 필요' -%}
+            {%- else -%}
+              {%- set text = '💰 예상 요금: 자료 없음' -%}
+            {%- endif -%}
+            {%- set ns.lines = ns.lines + [text] -%}
+
+            {#- Leak alerts. The line is left out when the helper has no history. -#}
+            {%- if hs is not defined -%}
+              {%- set ns.lines = ns.lines + ['💧 누수 알림 자료 없음'] -%}
+            {%- elif 'input_boolean.leak_alerted' in hist -%}
+              {%- set c = cycles('input_boolean.leak_alerted', 'on') | from_json -%}
+              {%- set text = '자료 없음' if c.none else (c.n ~ '건' if c.n else '없음')
+                  ~ (' (일부 자료)' if c.partial else '') -%}
+              {%- set ns.lines = ns.lines + ['💧 누수 알림 ' ~ text] -%}
+            {%- endif -%}
+            {{ ns.lines | join('\n') }}
+      - action: telegram_bot.send_message
+        # No continue_on_error: a failed send stops here and leaves no mark.
+        data:
+          entity_id: notify.telegram_owner
+          parse_mode: plain_text
+          disable_notification: "{{ now().hour >= 23 or now().hour < 7 }}"  # silent 23-07
+          title: "{{ '' if scheduled | default(false) else '[시험] ' }}📊 지난주 집 리포트"
+          message: "{{ body }}"
+      - condition: template
+        value_template: "{{ scheduled | default(false) }}"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.weekly_report_sent
+        data:
+          value: "{{ monday }}"
+
+# Checked every full hour, so this one trigger covers Monday 08:00, a start after
+# downtime and a retry after a failed send. Quiet from 22:00 to 08:00.
+automation:
+  - id: weekly_report_send
+    alias: 주간 집 리포트 발송
+    mode: single
+    triggers:
+      - trigger: time_pattern
+        minutes: 0
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ 8 <= now().hour < 22 and states('input_text.weekly_report_sent')
+             != (now().date() - timedelta(days=now().weekday())).isoformat() }}
+    actions:
+      # Called directly, not through script.turn_on, so the run is waited for.
+      - action: script.weekly_report
+        data:
+          scheduled: true

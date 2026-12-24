@@ -13,7 +13,7 @@ import relay
 
 ALLOW = set(os.environ.get("MCP_ALLOW", "").split())
 VERSIONS = ("2025-06-18", "2025-03-26")
-READ_ONLY = ("get_status", "vacuum_status", "vacuum_history")
+READ_ONLY = ("get_status", "vacuum_status", "vacuum_history", "energy_cost")
 TOOLS = [{"name": f["name"], "description": f["description"], "inputSchema": f["parameters"],
           "annotations": {"readOnlyHint": f["name"] in READ_ONLY}}
          for f in (t["function"] for t in relay.TOOLS)]

@@ -1,0 +1,157 @@
+# Leak watch for water and warm water. It only stores helpers and sends
+# Telegram messages: no valve or device command.
+#
+# A run ends only after the meter has read a numeric 0 for 5 minutes. Polling is
+# about 90 s, so one false 0 (or one missed poll) must not hide a leak. Unknown
+# values and restarts move "seen" forward and never end a run. After 30 minutes
+# without any reading the old start time proves nothing, so flow starts a new run
+# and 0 ends it. Water and warm water are tracked apart and share one alert.
+# Limit: a leak so small that the meter reports 0 cannot be detected.
+
+input_datetime:
+  leak_water_since: {name: 누수 수도 흐름 시작, has_date: true, has_time: true}
+  leak_water_seen: {name: 누수 수도 마지막 흐름, has_date: true, has_time: true}
+  leak_water_read: {name: 누수 수도 마지막 측정, has_date: true, has_time: true}
+  leak_warm_since: {name: 누수 온수 흐름 시작, has_date: true, has_time: true}
+  leak_warm_seen: {name: 누수 온수 마지막 흐름, has_date: true, has_time: true}
+  leak_warm_read: {name: 누수 온수 마지막 측정, has_date: true, has_time: true}
+  leak_last_alert: {name: 누수 마지막 알림, has_date: true, has_time: true}
+
+input_boolean:
+  leak_water_running: {name: 누수 수도 흐름 중}
+  leak_warm_running: {name: 누수 온수 흐름 중}
+  leak_alerted: {name: 누수 알림 보냄}
+
+input_number:
+  leak_minutes:
+    name: 누수 알림 기준 (0이면 60분)
+    min: 0
+    max: 240
+    step: 5
+    mode: box
+    unit_of_measurement: 분
+
+automation:
+  - id: leak_watch
+    alias: 누수 감시
+    mode: queued
+    max: 10
+    # No conditions: they are checked before queueing, so state is read in actions.
+    triggers:
+      - {trigger: time_pattern, minutes: "/1"}
+      - {trigger: state, entity_id: [sensor.water_flow, sensor.warm_water_flow]}
+      - {trigger: homeassistant, event: start, id: boot}
+    actions:
+      - variables:
+          ts: "{{ now().timestamp() | int }}"
+          boot: "{{ trigger.id | default('') == 'boot' }}"
+      - repeat:
+          for_each:
+            - {k: water, src: sensor.water_flow}
+            - {k: warm, src: sensor.warm_water_flow}
+          sequence:
+            - variables:
+                reading: >-
+                  {% set v = states(repeat.item.src) %}
+                  {{ ('flow' if v | float > 0 else 'zero') if is_number(v) else 'unknown' }}
+                running: "{{ is_state('input_boolean.leak_' ~ repeat.item.k ~ '_running', 'on') }}"
+                seen: >-
+                  {{ state_attr('input_datetime.leak_' ~ repeat.item.k ~ '_seen', 'timestamp') | int(0) }}
+                stale: >-
+                  {{ ts - state_attr('input_datetime.leak_' ~ repeat.item.k ~ '_read', 'timestamp') | int(0) > 1800 }}
+            - if: "{{ reading != 'unknown' and (running or reading == 'flow') }}"
+              then:
+                - action: input_datetime.set_datetime
+                  target: {entity_id: "input_datetime.leak_{{ repeat.item.k }}_read"}
+                  data: {timestamp: "{{ ts }}"}
+            - choose:
+                - conditions: "{{ reading == 'flow' and (not running or stale) }}"
+                  sequence:
+                    - action: input_datetime.set_datetime
+                      target: {entity_id: "input_datetime.leak_{{ repeat.item.k }}_since"}
+                      data: {timestamp: "{{ ts }}"}
+                    - action: input_datetime.set_datetime
+                      target: {entity_id: "input_datetime.leak_{{ repeat.item.k }}_seen"}
+                      data: {timestamp: "{{ ts }}"}
+                    - action: input_boolean.turn_on
+                      target: {entity_id: "input_boolean.leak_{{ repeat.item.k }}_running"}
+                - conditions: "{{ running and (reading in ['flow', 'unknown'] or (boot and not stale)) }}"
+                  sequence:
+                    - action: input_datetime.set_datetime
+                      target: {entity_id: "input_datetime.leak_{{ repeat.item.k }}_seen"}
+                      data: {timestamp: "{{ ts }}"}
+                - conditions: "{{ running and reading == 'zero' and (stale or ts - seen >= 300) }}"
+                  sequence:
+                    - action: input_boolean.turn_off
+                      target: {entity_id: "input_boolean.leak_{{ repeat.item.k }}_running"}
+      - variables:
+          limit_s: >-
+            {% set m = states('input_number.leak_minutes') %}
+            {{ ((m | float | int) if is_number(m) and m | float >= 1 else 60) * 60 }}
+          # A missing start time counts as away: rather alert than miss.
+          away: >-
+            {% set s = state_attr('input_datetime.away_start', 'timestamp') %}
+            {{ is_state('input_select.away_phase', 'away') and (not is_number(s) or ts >= s | float + 1800) }}
+          # A run keeps its start across zeros under 5 minutes, so "seen twice" is covered.
+          due: >-
+            {% set ns = namespace(l=[]) %}
+            {% for k, src, name in [('water', 'sensor.water_flow', '수도'), ('warm', 'sensor.warm_water_flow', '온수')] %}
+              {% set v = states(src) %}
+              {% if is_state('input_boolean.leak_' ~ k ~ '_running', 'on') and is_number(v) and v | float > 0 %}
+                {% set since = state_attr('input_datetime.leak_' ~ k ~ '_since', 'timestamp') | int(0) %}
+                {% if ts - since >= limit_s or (away and ts - since >= 180) %}
+                  {% set ns.l = ns.l + [{'name': name, 'since': since}] %}
+                {% endif %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.l }}
+          appliances: >-
+            {% set ns = namespace(l=[]) %}
+            {% for e, name in [('sensor.setagsil_setaggi_current_status', '세탁기'),
+                               ('sensor.setagsil_weositaweo_current_status', '워시타워'),
+                               ('sensor.jubang_siggiseceoggi_current_status', '식기세척기'),
+                               ('sensor.cimsil_seutailreo_current_status', '스타일러')] %}
+              {% if states(e) in ['detecting', 'running', 'rinsing', 'spinning', 'drying', 'cooling', 'end_cooling',
+                                  'add_drain', 'checking_turbidity', 'dispensing', 'prewash', 'soaking', 'softening',
+                                  'steam', 'steam_softening', 'presteam', 'refreshing', 'sterilize'] %}
+                {% set ns.l = ns.l + [name] %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.l }}
+      # No continue_on_error: if sending fails the run stops before the flag is
+      # stored, so the next minute tries again.
+      - choose:
+          - conditions: >-
+              {{ due | count > 0 and (is_state('input_boolean.leak_alerted', 'off')
+                 or ts - state_attr('input_datetime.leak_last_alert', 'timestamp') | int(0) >= 7200) }}
+            sequence:
+              - action: telegram_bot.send_message
+                data:
+                  entity_id: notify.telegram_owner
+                  disable_notification: false
+                  title: >-
+                    {{ '💧 부재 중 물이 흐름' if away else '💧 물이 멈추지 않음' }}{{ ' (계속)' if is_state('input_boolean.leak_alerted', 'on') }}
+                  message: >-
+                    {% for m in due -%}
+                    {{ m.name }}: {{ m.since | timestamp_custom('%m-%d %H:%M') }} 시작, {{ (ts - m.since) // 60 }}분째{{ '\n' }}
+                    {%- endfor %}
+                    {%- if appliances %}돌고 있는 가전: {{ appliances | join(', ') }}{{ '\n' }}{% endif -%}
+                    밸브는 자동으로 잠그지 않으니 직접 확인
+              - action: input_datetime.set_datetime
+                target: {entity_id: input_datetime.leak_last_alert}
+                data: {timestamp: "{{ ts }}"}
+              - action: input_boolean.turn_on
+                target: {entity_id: input_boolean.leak_alerted}
+          - conditions: >-
+              {{ is_state('input_boolean.leak_alerted', 'on')
+                 and is_state('input_boolean.leak_water_running', 'off')
+                 and is_state('input_boolean.leak_warm_running', 'off') }}
+            sequence:
+              - action: telegram_bot.send_message
+                data:
+                  entity_id: notify.telegram_owner
+                  disable_notification: false
+                  title: 💧 물 흐름 멈춤
+                  message: 수도와 온수가 모두 5분 넘게 멈춤
+              - action: input_boolean.turn_off
+                target: {entity_id: input_boolean.leak_alerted}

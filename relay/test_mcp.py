@@ -43,4 +43,9 @@ now = datetime.now(s.relay.KST)
 d = [(now + timedelta(hours=h)).strftime(s.relay.FMT) for h in (1, 9)]
 assert "부재 초안" in tool("away_draft", start=d[0], end=d[1])["result"]["content"][0]["text"] and not calls
 assert "부재 설정 완료" in tool("away_confirm")["result"]["content"][0]["text"] and calls
+listed = {t["name"]: t for t in post({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})[1]["result"]["tools"]}
+assert listed["energy_cost"]["annotations"]["readOnlyHint"] is True
+assert listed["set_light"]["annotations"]["readOnlyHint"] is False
+calls.clear()
+assert tool("energy_cost")["result"]["content"][0]["text"] and calls and all(m == "GET" for m, _, _ in calls)
 print("MCP_OK")

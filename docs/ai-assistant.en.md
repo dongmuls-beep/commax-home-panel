@@ -42,6 +42,7 @@ You do not need the Telegram chatbot or an NVIDIA API key. You do need `~/.ha_to
 | `away_change` | Draft a new return time for an away period already set |
 | `away_confirm`, `away_cancel` | Confirm a draft, cancel an away period |
 | `vacuum_status`, `vacuum_history` | Read vacuum status and cleaning history |
+| `energy_cost` | Read this billing period's electricity use, tier and estimated bill |
 | `vacuum_action`, `vacuum_clean` | Vacuum actions and cleaning by room |
 | `vacuum_set`, `vacuum_station` | Vacuum settings and dock functions |
 

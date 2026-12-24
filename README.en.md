@@ -55,6 +55,11 @@ Savings on heating or electricity bills were **not measured**.
 | `docker-compose.yml` | Home Assistant, Mosquitto, Telegram chatbot, dashboard, AI assistant endpoint |
 | `ha-config/packages/auto_vent.yaml` | Ventilation based on CO2, PM2.5 and outdoor air, plus scheduled ventilation |
 | `ha-config/packages/routines.yaml` | Winter heating schedule and away heating |
+| `ha-config/packages/preheat.yaml` | Calculates when to start preheating before you get home (automatic use is off by default) |
+| `ha-config/packages/leak.yaml` | Alerts when water runs too long, or runs while you are away |
+| `ha-config/packages/appliance.yaml` | Alerts when the washer, dishwasher and similar appliances finish |
+| `ha-config/packages/energy_cost.yaml` | Estimates the electricity bill and progressive tier (Korean residential rates) |
+| `ha-config/packages/weekly_report.yaml` | Weekly report on Monday morning |
 | `ha-config/packages/purifier.yaml` | LG air purifier speed and power |
 | `ha-config/packages/vacuum.yaml` | Ecovacs robot vacuum schedule |
 | `ha-config/packages/phase2_data.yaml` | Meter sensors and lost-connection detection |

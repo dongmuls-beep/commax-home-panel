@@ -54,6 +54,8 @@ automation:
   #   17:30 preheat    (weekday) living 21, bedroom 20  before coming home
   #   09:00 home day   (weekend) living 22, bedroom 20  assumption: weekends at home
   #   23:00 sleep      (daily)   living 19, bedroom 22 
+  # With input_boolean.preheat_auto_enabled on, today's computed preheat_start
+  # (preheat.yaml, 14:30-17:30) replaces the fixed preheat time.
   # Only rooms already in heat mode are touched (never turns heating on).
   # A manual change lasts until the next slot. Cloud-checked after 5 min,
   # up to 3 tries, then a notification (script.heat_set).
@@ -67,6 +69,8 @@ automation:
       - {trigger: time, at: "17:30:00", id: preheat}
       - {trigger: time, at: "09:00:00", id: home_day}
       - {trigger: time, at: "23:00:00", id: sleep}
+      - {trigger: time_pattern, minutes: "/5", id: preheat_auto}
+      - {trigger: state, entity_id: input_boolean.preheat_auto_enabled, from: "on", to: "off", id: preheat_auto}
     conditions:
       - condition: state
         entity_id: input_boolean.heat_schedule_enabled
@@ -78,19 +82,41 @@ automation:
       - condition: template
         value_template: >
           {% set wd = now().weekday() < 5 %}
+          {% set today = now().strftime('%Y-%m-%d') %}
+          {% set hm = now().strftime('%H:%M') %}
+          {% set run = states('input_datetime.preheat_run') %}
+          {% set known = run | length == 19 %}
+          {% set ran = known and run[:10] == today and run[11:] > '00:00:00' %}
+          {% set auto = is_state('input_boolean.preheat_auto_enabled', 'on') %}
+          {% set s = states('input_datetime.preheat_start') %}
+          {% set due = s[11:16] if auto and s[:10] == today and '14:30' <= s[11:16] <= '17:30' else '17:30' %}
           {{ now().month in [11, 12, 1, 2, 3]
              and (trigger.id == 'sleep'
                   or (trigger.id == 'home_day' and not wd)
-                  or (trigger.id in ['wake', 'leave', 'preheat'] and wd)) }}
+                  or (trigger.id in ['wake', 'leave'] and wd)
+                  or (trigger.id == 'preheat' and wd and not ran and (not auto or not known))
+                  or (trigger.id == 'preheat_auto' and wd and known and not ran
+                      and (auto or trigger.platform == 'state')
+                      and due <= hm and hm < '19:00'
+                      and states('climate.geosil') not in ['unavailable', 'unknown'])) }}
     actions:
+      - variables:
+          slot: "{{ 'preheat' if trigger.id == 'preheat_auto' else trigger.id }}"
       - action: script.heat_slot
         data:
-          slot: "{{ trigger.id }}"
+          slot: "{{ slot }}"
         response_variable: p
+      # written before heat_set: one preheat a day; a broken helper must not block it
+      - if: "{{ slot == 'preheat' }}"
+        then:
+          - action: input_datetime.set_datetime
+            target: {entity_id: input_datetime.preheat_run}
+            data: {datetime: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"}
+            continue_on_error: true
       - action: script.heat_set
         data:
           targets: "{{ p.targets }}"
-          label: "{{ {'wake': '기상', 'leave': '출근', 'preheat': '귀가 예열', 'home_day': '주말 낮', 'sleep': '취침'}[trigger.id] | default(trigger.id) }}"
+          label: "{{ {'wake': '기상', 'leave': '출근', 'preheat': '귀가 예열', 'home_day': '주말 낮', 'sleep': '취침'}[slot] | default(slot) }}"
 
   # Away heating (Telegram -> relay -> helpers). State machine: the stored
   # phase (idle/away/preheat) moves toward the phase computed from now() and
@@ -203,6 +229,17 @@ automation:
             then:
               - action: script.heat_slot
                 response_variable: p
+              # auto preheat on: coming home never applies the leave values
+              - action: script.heat_slot
+                data:
+                  slot: "{{ 'preheat' if is_state('input_boolean.preheat_auto_enabled', 'on') and p.key == 'leave' else p.key }}"
+                response_variable: p
+              - if: "{{ p.key == 'preheat' }}"
+                then:
+                  - action: input_datetime.set_datetime
+                    target: {entity_id: input_datetime.preheat_run}
+                    data: {datetime: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"}
+                    continue_on_error: true
               - variables:
                   back: >
                     {% set ns = namespace(l=[]) %}
@@ -303,7 +340,10 @@ script:
           key: >
             {% if slot | default('') != '' %}{{ slot }}{% else %}
             {% set t = as_datetime(at) if at | default('') != '' else now() %}
-            {% set slots = [('07:00', 'wake'), ('08:30', 'leave'), ('17:30', 'preheat'), ('23:00', 'sleep')]
+            {% set s = states('input_datetime.preheat_start') %}
+            {% set pre = s[11:16] if is_state('input_boolean.preheat_auto_enabled', 'on')
+                         and s[:10] == t.strftime('%Y-%m-%d') and '14:30' <= s[11:16] <= '17:30' else '17:30' %}
+            {% set slots = [('07:00', 'wake'), ('08:30', 'leave'), (pre, 'preheat'), ('23:00', 'sleep')]
                            if t.weekday() < 5 else [('09:00', 'home_day'), ('23:00', 'sleep')] %}
             {% set ns = namespace(k='sleep') %}
             {% for hm, k in slots if hm <= t.strftime('%H:%M') %}{% set ns.k = k %}{% endfor %}

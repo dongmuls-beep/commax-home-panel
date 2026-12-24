@@ -550,6 +550,28 @@ views:
         cards:
           - type: heading
             heading: 사용량 이력
+          - type: entities
+            title: 전기요금 추정
+            grid_options: {columns: full}
+            entities:
+              - entity: sensor.elec_used
+                name: 이번 검침 기간 사용량
+              - entity: sensor.elec_tier
+                name: 현재 단계
+              - entity: sensor.elec_forecast
+                name: 예상 사용량
+              - entity: sensor.elec_forecast_tier
+                name: 예상 단계
+              - entity: sensor.elec_bill
+                name: 예상 요금
+              - entity: sensor.elec_status
+                name: 계산 상태
+              - entity: input_number.elec_meter_day
+                name: 검침일
+              - entity: input_select.elec_contract
+                name: 계약
+              - entity: input_number.elec_correction
+                name: 보정 계수 (0은 보정 안 함)
           - type: statistics-graph
             title: 1시간 사용량 (kWh)
             entities:

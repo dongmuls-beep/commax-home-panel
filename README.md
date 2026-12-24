@@ -53,6 +53,11 @@ HA 없이 같은 화면을 보려면 `python dash/server.py --mock`을 실행하
 | `docker-compose.yml` | Home Assistant, Mosquitto, 텔레그램 챗봇, 대시보드, AI 비서 연결 |
 | `ha-config/packages/auto_vent.yaml` | CO2, PM2.5, 바깥 공기에 따른 환기와 기본 환기 |
 | `ha-config/packages/routines.yaml` | 겨울 난방 시간표, 외출 난방 |
+| `ha-config/packages/preheat.yaml` | 귀가 예열 시작 시각 계산(자동 적용은 기본 꺼짐) |
+| `ha-config/packages/leak.yaml` | 물이 오래 흐르거나 외출 중 흐르면 알림 |
+| `ha-config/packages/appliance.yaml` | 세탁기, 식기세척기 등 완료 알림 |
+| `ha-config/packages/energy_cost.yaml` | 전기요금과 누진 단계 예상(주택용 요금표 기준 추정) |
+| `ha-config/packages/weekly_report.yaml` | 월요일 아침 주간 리포트 |
 | `ha-config/packages/purifier.yaml` | LG 공기청정기 속도와 전원 |
 | `ha-config/packages/vacuum.yaml` | 에코백스 로봇청소기 일정 |
 | `ha-config/packages/phase2_data.yaml` | 검침 센서와 연결 끊김 감지 |

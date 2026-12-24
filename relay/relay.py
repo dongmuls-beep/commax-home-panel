@@ -78,6 +78,8 @@ KST = timezone(timedelta(hours=9))
 WEEKDAY = "월화수목금토일"
 FMT = "%Y-%m-%d %H:%M"
 
+SYSTEM += (" 전기요금·전기세·누진 단계·이번 달 전기 사용량을 물으면 energy_cost를 부르고 직접 계산하지 않는다.")
+
 TOOLS = [
     {"type": "function", "function": {
         "name": "get_status", "description": "제어 가능한 기기, 실내 공기질, 바깥 날씨·온도·초미세먼지의 현재 상태",
@@ -159,6 +161,10 @@ TOOLS = [
         "description": "로봇 청소기 최근 청소 이력(작업별 날짜·결과·면적·시간, 읽기 전용). "
                        "days 기간 1~10일, 사용자가 일수를 말했을 때만 넣는다(기본 7일)",
         "parameters": {"type": "object", "properties": {"days": {"type": "integer", "minimum": 1, "maximum": 10}}}}},
+    {"type": "function", "function": {
+        "name": "energy_cost",
+        "description": "이번 검침 기간 전기 사용량, 누진 단계, 예상 요금(읽기 전용)",
+        "parameters": {"type": "object", "properties": {}}}},
 ]
 
 # 청소기 엔티티
@@ -898,6 +904,72 @@ def outside():
     return out
 
 
+COST_KEYS = ("status", "used", "tier", "forecast", "forecast_tier", "bill")  # sensor.elec_*
+COST_FAIL = "전기요금 값을 읽지 못했어요."
+
+
+def cost_text(values):
+    """Pure: {key in COST_KEYS: HA state dict} -> the whole answer. Nothing is recalculated here
+    except rounding the bill to 100 won, same as cost_view in dash/server.py."""
+    status = values["status"].get("state")
+    if status == "no_data":
+        return "전기 사용 기록이 부족해서 이번 기간 전기요금은 계산할 수 없어요."
+    if status == "input":
+        return "전기 검침일이나 계약 같은 설정값이 없어서 전기요금을 계산할 수 없어요."
+    if status not in ("ok", "early"):
+        return COST_FAIL
+    a = values["status"].get("attributes") or {}
+    ft = values["forecast_tier"].get("attributes") or {}
+
+    def val(key):
+        try:
+            v = float(values[key].get("state"))
+        except (TypeError, ValueError):
+            return None
+        return v if math.isfinite(v) else None
+
+    def day(iso):
+        try:
+            d = datetime.strptime(str(iso)[:10], "%Y-%m-%d")
+        except ValueError:
+            return None
+        return f"{d.month}월 {d.day}일"
+
+    head = []
+    if a.get("contract") in ("고압", "저압"):
+        head.append(a["contract"] + " 기준")
+    start, end = day(a.get("period_start")), day(a.get("period_end"))
+    if start and end:
+        head.append(f"{start}~{end}")
+    out = "전기요금 추정" + (f"({', '.join(head)})" if head else "") + ": "
+    used, tier = val("used"), val("tier")
+    so_far = None if used is None or tier is None else f"지금까지 {used:.1f}kWh({int(tier)}단계)"
+    if status == "early":
+        out += (so_far or "아직 집계된 사용량이 없어요") + ". 예상 사용량과 요금은 기간 시작 72시간 뒤부터 나와요."
+    else:
+        fc, ftier, bill = val("forecast"), val("forecast_tier"), val("bill")
+        if so_far is None or fc is None or ftier is None or bill is None:
+            return COST_FAIL
+        won = (int(bill) + 50) // 100 * 100
+        out += f"{so_far}, 예상 {int(fc)}kWh({int(ftier)}단계), 예상 요금 약 {won:,}원."
+        cross = day(ft.get("cross_date"))
+        if cross:  # same choice as "target" in energy_cost.yaml: alert_tier if it is a rise, else the forecast
+            alert = int(ft.get("alert_tier") or 0)
+            out += f" {cross}쯤 {alert if alert > tier else int(ftier)}단계."
+    if a.get("rates_ok") is False:
+        out += " 연료비 단가 확인이 필요해요."
+    return out + " TV 수신료와 공동전기료 제외"
+
+
+def energy_cost():
+    """Read-only: GET only, never a service call."""
+    try:
+        return cost_text({k: ha("GET", "/api/states/sensor.elec_" + k) for k in COST_KEYS})
+    except Exception as e:  # package not loaded (404), HA down
+        print("energy_cost", type(e).__name__, flush=True)
+        return COST_FAIL
+
+
 def run_tool(name, a, req_no=0):
     if name == "get_status":
         out = {}
@@ -959,6 +1031,8 @@ def run_tool(name, a, req_no=0):
         return vacuum_clean(a.get("rooms"), a.get("suction"), a.get("work_mode"), a.get("water"), a.get("count"), req_no)
     if name == "vacuum_history":
         return vacuum_history(a.get("days"))
+    if name == "energy_cost":
+        return energy_cost()
     if name == "away_draft":
         try:
             return away_draft_logic(a.get("start"), a.get("end"), datetime.now(KST), req_no)
@@ -1018,7 +1092,8 @@ def chat(text):
             # vacuum_action too: the robot's answer is the code's sentence as is
             # vacuum_set: settings answer is code text incl. automation override note
             # vacuum_history too: history lines are code-built, the LLM must not invent jobs
-            if fn["name"].startswith("away_") or fn["name"] in ("vacuum_status", "vacuum_action", "vacuum_set", "vacuum_station", "vacuum_clean", "vacuum_history"):
+            # energy_cost too: the amounts must match the dashboard
+            if fn["name"].startswith("away_") or fn["name"] in ("vacuum_status", "vacuum_action", "vacuum_set", "vacuum_station", "vacuum_clean", "vacuum_history", "energy_cost"):
                 return res
             msgs.append({"role": "tool", "tool_call_id": c["id"],
                          "content": json.dumps(res, ensure_ascii=False)})

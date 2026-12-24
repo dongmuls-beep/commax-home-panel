@@ -16,6 +16,7 @@ Local preview without HA:  python server.py --mock
 import json
 import math
 import os
+import re
 import sqlite3
 import sys
 import threading
@@ -41,15 +42,36 @@ VAC_STATION_KO = {"idle": "대기", "emptying_dustbin": "먼지 비우는 중", 
 VAC_MODE_KO = {"mop": "물걸레", "mop_after_vacuum": "흡입 후 물걸레", "vacuum": "흡입", "vacuum_and_mop": "흡입+물걸레"}
 
 # Same slot times as script.heat_slot in packages/routines.yaml (keep in sync).
-SLOTS_WEEKDAY = [("07:00", "wake"), ("08:30", "leave"), ("17:30", "preheat"), ("23:00", "sleep")]
+PREHEAT_FIXED = "17:30"
+SLOTS_WEEKDAY = [("07:00", "wake"), ("08:30", "leave"), (PREHEAT_FIXED, "preheat"), ("23:00", "sleep")]
 SLOTS_WEEKEND = [("09:00", "home_day"), ("23:00", "sleep")]
 SLOT_LABEL = {"wake": "기상", "leave": "외출", "preheat": "예열", "home_day": "재택", "sleep": "취침"}
 
 ROOMS = [("climate.geosil", "거실"), ("climate.cimsil1", "침실1"),
          ("climate.cimsil2", "침실2"), ("climate.cimsil3", "침실3")]
 ROOM_NAME = dict(ROOMS)
-STATUS_KO = {"power_off": "꺼짐", "initial": "대기", "charging_complete": "충전 완료",
-             "charging": "충전 중", "running": "동작 중", "finished": "완료", "pause": "일시정지"}
+STATUS_KO = {
+    # idle
+    "power_off": "꺼짐", "power_on": "켜짐", "initial": "대기", "initializing": "대기", "standby": "대기",
+    "stay": "대기", "sleep": "절전", "reserved": "예약됨", "pause": "일시정지", "paused": "일시정지",
+    "charging": "충전 중", "charging_complete": "충전 완료",
+    # working
+    "running": "동작 중", "detecting": "감지 중", "display_loadsize": "세탁량 확인 중",
+    "checking_turbidity": "오염도 확인 중", "add_drain": "급수·배수 중", "dispensing": "세제 투입 중",
+    "detergent_amount": "세제 투입 중", "soaking": "불림 중", "prewash": "애벌 세척 중", "rinsing": "헹굼 중",
+    "rinse_hold": "헹굼 대기", "spinning": "탈수 중", "softening": "유연제 투입 중", "drying": "건조 중",
+    "cooling": "식히는 중", "cool_down": "식히는 중", "end_cooling": "식히는 중", "steam": "스팀 중",
+    "steam_softening": "스팀 중", "presteam": "스팀 준비 중", "preheat": "예열 중", "refreshing": "리프레시 중",
+    "sterilize": "살균 중", "shoes_module": "신발 건조 중", "smart_grid_run": "절전 운전 중",
+    "night_dry": "야간 건조 중", "wrinkle_care": "구김 방지 중",
+    # done
+    "end": "완료", "complete": "완료", "done": "완료", "running_end": "완료", "cancel": "취소됨",
+    # other
+    "error": "오류", "as_pop_up": "확인 필요", "power_fail": "정전", "diagnosis": "진단 중",
+    "firmware": "업데이트 중", "fota": "업데이트 중", "frozen_prevent_initial": "동파 방지 대기",
+    "frozen_prevent_running": "동파 방지 중", "frozen_prevent_pause": "동파 방지 일시정지",
+    "preference": "설정 중", "change_condition": "설정 중", "lock": "잠금", "unavailable": "끊김",
+}
 WEATHER_KO = {"clear-night": "맑음", "sunny": "맑음", "partlycloudy": "구름 조금", "cloudy": "흐림",
               "rainy": "비", "pouring": "많은 비", "snowy": "눈", "snowy-rainy": "진눈깨비",
               "fog": "안개", "windy": "바람", "lightning": "뇌우", "lightning-rainy": "뇌우",
@@ -75,25 +97,28 @@ def fmt_kst(dt):
     return f"{dt.strftime('%m-%d')}({WEEKDAY[dt.weekday()]}) {dt.strftime('%H:%M')}"
 
 
-def slots_for(dt):
-    return SLOTS_WEEKDAY if dt.weekday() < 5 else SLOTS_WEEKEND
+def slots_for(dt, preheat=PREHEAT_FIXED):
+    if dt.weekday() >= 5:
+        return SLOTS_WEEKEND
+    return [(preheat if k == "preheat" else t, k) for t, k in SLOTS_WEEKDAY]
 
 
-def slot_at(dt):
+def slot_at(dt, preheat=PREHEAT_FIXED):
     """Slot key active at dt. Before the first slot of the day it is still 'sleep'."""
     hm = dt.strftime("%H:%M")
     key = "sleep"
-    for t, k in slots_for(dt):
+    for t, k in slots_for(dt, preheat):
         if t <= hm:
             key = k
     return key
 
 
-def next_slot(dt):
-    """(datetime, key) of the next slot start strictly after dt (may be tomorrow)."""
+def next_slot(dt, preheat=PREHEAT_FIXED):
+    """(datetime, key) of the next slot start strictly after dt (may be tomorrow).
+    preheat is today's start time; tomorrow keeps the fixed one."""
     for day in (0, 1):
         d = (dt + timedelta(days=day)).replace(second=0, microsecond=0)
-        for t, k in slots_for(d):
+        for t, k in slots_for(d, PREHEAT_FIXED if day else preheat):
             at = d.replace(hour=int(t[:2]), minute=int(t[3:]))
             if at > dt:
                 return at, k
@@ -107,6 +132,64 @@ def next_mop(dt):
         if d.weekday() in MOP_DAYS and d > dt:
             return d
     raise AssertionError("unreachable")
+
+
+def appliance_ko(state):
+    """Korean name of an appliance state. Never returns the raw English value."""
+    return STATUS_KO.get(state, "알 수 없음")
+
+
+def preheat_view(st, now):
+    """Today's calculated preheat start and what really happened, from the helpers of packages/routines.yaml.
+    None on weekends, April to October, or without the helpers. Only HH:MM strings leave this function."""
+    start = st("input_datetime.preheat_start")
+    if start is None or now.weekday() >= 5 or 4 <= now.month <= 10:
+        return None
+    today = now.strftime("%Y-%m-%d")
+
+    def today_value(v):  # "YYYY-MM-DD HH:MM:SS" of today, else None
+        ok = v and re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", v)
+        return v if ok and v[:10] == today else None
+
+    calc = today_value(start)
+    calc = calc[11:16] if calc and "14:30" <= calc[11:16] <= "17:30" else None
+    auto = st("input_boolean.preheat_auto_enabled") == "on"
+    run = today_value(st("input_datetime.preheat_run"))
+    if run and run[11:] == "00:00:00":  # a new helper starts at midnight: no value
+        run = None
+    reached = today_value(st("input_datetime.preheat_reached"))
+    return {"calc": calc, "fixed": PREHEAT_FIXED, "auto": auto, "actual": run[11:16] if run else None,
+            "reached": reached[11:16] if run and reached and reached >= run else None,
+            "effective": calc if auto and calc else PREHEAT_FIXED}
+
+
+def cost_view(st, at):
+    """Electricity estimate from the sensor.elec_* values of the HA package; None without the package.
+    Nothing is recomputed here except rounding the bill to 100 won."""
+    status = st("sensor.elec_status")
+    if status not in ("ok", "early", "no_data", "input"):
+        return None
+
+    def val(name, *states):
+        v = num(st("sensor." + name)) if status in states else None
+        return None if v is None or not math.isfinite(v) else v
+
+    def whole(name, *states):
+        v = val(name, *states)
+        return None if v is None else int(v)
+
+    def day(attr):
+        v = at("sensor.elec_status", attr)
+        return str(v)[5:10] if v else None
+
+    contract = at("sensor.elec_status", "contract")
+    bill = whole("elec_bill", "ok")
+    return {"status": status, "contract": contract if contract in ("고압", "저압") else None,
+            "start": day("period_start"), "end": day("period_end"),
+            "used": val("elec_used", "ok", "early"), "tier": whole("elec_tier", "ok", "early"),
+            "forecast": whole("elec_forecast", "ok"), "forecast_tier": whole("elec_forecast_tier", "ok"),
+            "bill": None if bill is None else (bill + 50) // 100 * 100,
+            "rates_ok": at("sensor.elec_status", "rates_ok") is not False}
 
 
 def value_at(points, t):
@@ -373,15 +456,15 @@ SLOT_CACHE = {}        # (date, key) -> {entity_id: temp}
 SLOT_CALL = [None]     # last hour key we called heat_slot for
 
 
-def slot_targets(now):
+def slot_targets(now, preheat=PREHEAT_FIXED):
     """Next slot values via script.heat_slot, at most one call per clock hour."""
-    at, key = next_slot(now)
+    at, key = next_slot(now, preheat)
     hour_key = now.strftime("%Y-%m-%d %H")
     ck = (at.strftime("%Y-%m-%d"), key)
     if ck not in SLOT_CACHE and SLOT_CALL[0] != hour_key:
         SLOT_CALL[0] = hour_key  # set first: a failure retries next hour, not every minute
         try:
-            r = ha("POST", "/api/services/script/heat_slot?return_response", {"at": at.isoformat()})
+            r = ha("POST", "/api/services/script/heat_slot?return_response", {"slot": key})
             tg = (r.get("service_response") or {}).get("targets") or []
             SLOT_CACHE[ck] = {e: t for e, t in tg}
             for k in [k for k in SLOT_CACHE if k[0] < now.strftime("%Y-%m-%d")]:
@@ -391,15 +474,14 @@ def slot_targets(now):
     return at, key, SLOT_CACHE.get(ck)
 
 
-def fill_today_slots(now):
+def fill_today_slots(now, preheat=PREHEAT_FIXED):
     """Values for every slot of today (one heat_slot call per slot per day)."""
     day = now.strftime("%Y-%m-%d")
-    for t, k in slots_for(now):
+    for _, k in slots_for(now, preheat):
         if (day, k) in SLOT_CACHE:
             continue
-        at = now.replace(hour=int(t[:2]), minute=int(t[3:]), second=0, microsecond=0)
         try:
-            r = ha("POST", "/api/services/script/heat_slot?return_response", {"at": at.isoformat()})
+            r = ha("POST", "/api/services/script/heat_slot?return_response", {"slot": k})
             SLOT_CACHE[(day, k)] = {e: v for e, v in (r.get("service_response") or {}).get("targets") or []}
         except Exception as e:
             print("heat_slot failed", e, flush=True)
@@ -474,13 +556,15 @@ def build():
             if s["state"] == "unavailable" and s["entity_id"].startswith(DEVICE_DOMAINS)]
     unavailable = len(dead)
     armed = st("input_boolean.away_armed") == "on"
-    cur_key = slot_at(now)
-    nxt_at, nxt_key, nxt_tg = slot_targets(now)
-    fill_today_slots(now)
+    preheat = preheat_view(st, now)
+    pre_at = preheat["effective"] if preheat else PREHEAT_FIXED
+    cur_key = slot_at(now, pre_at)
+    nxt_at, nxt_key, nxt_tg = slot_targets(now, pre_at)
+    fill_today_slots(now, pre_at)
     tg_name = None
     if nxt_tg:
         tg_name = {ROOM_NAME[e]: t for e, t in nxt_tg.items() if e in ROOM_NAME}
-    sl = slots_for(now)
+    sl = slots_for(now, pre_at)
     ph = [{"at": t, "key": k, "label": SLOT_LABEL[k]} for t, k in sl]
     # position of "now" inside the active cell, 0..1 (sleep spans 23:00 -> next first slot)
     mins = now.hour * 60 + now.minute
@@ -550,13 +634,14 @@ def build():
                    "electric": use["electric_energy"], "heating": use["heating_energy"],
                    "water": use["water_volume"], "warm_water": use["warm_water_volume"], "gas": use["gas_volume"],
                    "hourly_electric": hourly_increase(pts("sensor.electric_energy"), chart0, 24, now)},
+        "cost": cost_view(st, at),
         "lights": [{"key": k, "name": n, "on": st(e) == "on"} for k, n, e in
                    [("geosildeung", "거실등", "switch.geosildeung"), ("tongrodeung", "통로등", "switch.tongrodeung"),
                     ("cimsil1_light_1", "침실1 조명1", "switch.cimsil1_light_1"),
                     ("cimsil1_light_2", "침실1 조명2", "switch.cimsil1_light_2")]],
         "light_level": num(st("number.geosil_geosildeung_balggi")),
-        "appliances": [{"name": n, "state": STATUS_KO.get(st(e), st(e)),
-                        "active": st(e) not in ("power_off", "initial", "charging_complete", None, "unavailable")}
+        "appliances": [{"name": n, "state": appliance_ko(st(e)),
+                        "active": st(e) not in ("power_off", "initial", "charging_complete", None, "unavailable", "unknown")}
                        for n, e in [("세탁기", "sensor.setagsil_setaggi_current_status"),
                                     ("워시타워", "sensor.setagsil_weositaweo_current_status"),
                                     ("식기세척기", "sensor.jubang_siggiseceoggi_current_status"),
@@ -566,7 +651,7 @@ def build():
                    "freezer": num(st("number.jubang_naengjanggo_freezer_temperature"))},
         "schedule": {"enabled": sched_on, "slots": slots, "current": cur_key, "current_targets":
                      ({ROOM_NAME[e]: t for e, t in cur_tg.items() if e in ROOM_NAME} if cur_tg else None),
-                     "frac": frac, "index": idx,
+                     "frac": frac, "index": idx, "preheat": preheat,
                      "next": {"at": nxt_at.strftime("%H:%M"), "key": nxt_key, "label": SLOT_LABEL[nxt_key],
                               "tomorrow": nxt_at.date() != now.date(), "targets": tg_name}},
         "chart": {"labels": [(chart0 + timedelta(hours=i)).strftime("%H") for i in range(24)],

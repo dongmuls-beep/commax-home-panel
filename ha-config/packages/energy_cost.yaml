@@ -1,0 +1,266 @@
+# 전기요금 추정: 검침 기간 사용량, 누진 단계, 기간 말 예상, 단계 상승 예상 알림.
+# 결정
+# - 요금 매크로는 custom_templates가 아니라 이 파일 안에 둔다(배포 경로를 늘리지 않는다).
+# - 지난 기간 평균은 섞지 않는다. 72시간 규칙으로 충분하고 첫 기간에는 지난 자료가 없다.
+# - 1,000kWh 초과 요금은 계산하지 않는다.
+# - utility_meter는 쓰지 않는다. 일별 장기 통계의 change를 더한다.
+# - 검침일을 바꾸면 기간이 새로 정해지므로 단계 알림이 다시 올 수 있다.
+#
+# 도우미에는 initial을 두지 않는다(재시작마다 초기화된다). 처음 값은 min과 첫 option이다.
+
+input_number:
+  elec_meter_day:
+    name: 전기 검침일
+    min: 1
+    max: 31
+    step: 1
+    mode: box
+  elec_correction:
+    name: 전기 보정 계수 (0은 보정 안 함)
+    min: 0
+    max: 2
+    step: 0.01
+    mode: box
+
+input_select:
+  elec_contract:
+    name: 전기 계약
+    options: [고압, 저압]
+
+input_text:
+  elec_tier_alerted:
+    name: 전기 단계 알림 기록
+    max: 40
+
+template:
+  - triggers:
+      - trigger: time_pattern
+        minutes: 7
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: event_template_reloaded
+      - trigger: state
+        entity_id:
+          - input_number.elec_meter_day
+          - input_select.elec_contract
+          - input_number.elec_correction
+    actions:
+      - variables:
+          # 주택용 요금. 확인일 2026.12.24. 연료비는 분기마다 확인한다(fuel, fuel_until).
+          # 단가: https://cyber.kepco.co.kr/ckepco/front/jsp/CY/E/E/CYEEHP00101.jsp 와 같은 페이지의 요금표 PDF
+          # 기후환경: https://cyber.kepco.co.kr/ckepco/front/jsp/CY/H/C/CYHCHP00211.jsp
+          # 기금: https://www.korea.kr/news/policyNewsView.do?newsId=148929635
+          # 연료비: https://www.wowtv.co.kr/NewsCenter/News/Read?articleId=A202612210018
+          # 불확실: 고압 3단계 242.3원은 PDF 기준 단가에서 온 값이고 웹 표와 차이가 있다.
+          # 연료비는 언론 보도 기준. 계절이 걸친 기간의 일수 계산은 추정이다.
+          # 단위: 단가·climate·fuel은 0.1원, vat는 %, fund는 0.1%.
+          rates:
+            base:
+              고압: [730, 1260, 6060]
+              저압: [910, 1600, 7300]
+            unit:
+              고압: [1050, 1740, 2423]
+              저압: [1200, 2146, 3073]
+            limit_other: [200, 400]
+            limit_summer: [300, 450]
+            climate: 90
+            fuel: 50
+            vat: 10
+            fund: 27
+            fuel_until: 20270331
+          # 검침 기간. end는 다음 시작일(미포함). 도우미가 잘못되면 1일 기준으로만 계산해 둔다.
+          period: >-
+            {%- set meter = states('input_number.elec_meter_day') -%}
+            {%- set corr = states('input_number.elec_correction') -%}
+            {%- set contract = states('input_select.elec_contract') -%}
+            {%- set meter_ok = is_number(meter) and 1 <= meter | float <= 31 -%}
+            {%- set day = meter | int if meter_ok else 1 -%}
+            {%- set today = now().replace(hour=0, minute=0, second=0, microsecond=0) -%}
+            {%- set first = today.replace(day=1) -%}
+            {%- set prev = (first - timedelta(days=1)).replace(day=1) -%}
+            {%- set nxt = (first + timedelta(days=32)).replace(day=1) -%}
+            {%- set ns = namespace(starts=[], summer=0) -%}
+            {%- for m in [prev, first, nxt] -%}
+            {%- set last = ((m + timedelta(days=32)).replace(day=1) - timedelta(days=1)).day -%}
+            {%- set ns.starts = ns.starts + [m.replace(day=[day, last] | min)] -%}
+            {%- endfor -%}
+            {%- set i = 1 if today >= ns.starts[1] else 0 -%}
+            {%- set start = ns.starts[i] -%}
+            {%- set end = ns.starts[i + 1] if i == 0 else ns.starts[2] -%}
+            {%- set days = (end - start).days -%}
+            {%- for n in range(days) -%}
+            {%- if (start + timedelta(days=n)).month in [7, 8] %}{% set ns.summer = ns.summer + 1 %}{% endif -%}
+            {%- endfor -%}
+            {{ {'valid': meter_ok and is_number(corr) and contract in ['고압', '저압'],
+                'contract': contract if contract in ['고압', '저압'] else none,
+                'corr': corr | float if is_number(corr) and corr | float >= 0.5 else 1.0,
+                'start': start.date().isoformat(), 'start_ts': start.isoformat(),
+                'before': (start - timedelta(days=1)).date().isoformat(),
+                'stat_from': (start - timedelta(days=1)).isoformat(),
+                'last': (end - timedelta(days=1)).date().isoformat(),
+                'days': days, 'summer': ns.summer} }}
+      - action: recorder.get_statistics
+        continue_on_error: true
+        data:
+          statistic_ids: [sensor.electric_energy]
+          period: day
+          types: [change]
+          start_time: "{{ period.stat_from }}"
+        response_variable: st
+      - variables:
+          calc: >-
+            {#- 요금: 원 미만은 항목마다 버리고, 부가세는 4사5입, 기금과 청구액은 10원 미만 절사 -#}
+            {%- macro bill(k, summer) -%}
+            {%- set a, b = rates.limit_summer if summer else rates.limit_other -%}
+            {%- set u = rates.unit[period.contract] -%}
+            {%- set base = rates.base[period.contract][2 if k > b else 1 if k > a else 0] -%}
+            {%- set energy = ([k, a] | min * u[0] + [[k, b] | min - a, 0] | max * u[1] + [k - b, 0] | max * u[2]) // 10 -%}
+            {%- set s = base + energy + k * rates.climate // 10 + k * rates.fuel // 10 -%}
+            {%- set vat = (s * rates.vat + 50) // 100 -%}
+            {%- set fund = s * rates.fund // 10000 * 10 -%}
+            {{- (s + vat + fund) // 10 * 10 -}}
+            {%- endmacro -%}
+            {%- set sd = period.summer -%}
+            {%- set od = period.days - sd -%}
+            {%- macro cost(k) -%}
+            {%- if sd == 0 %}{{ bill(k, false) }}
+            {%- elif od == 0 %}{{ bill(k, true) }}
+            {%- else %}{{ (bill(k, true) | int * sd + bill(k, false) | int * od) // period.days // 10 * 10 }}
+            {%- endif -%}
+            {%- endmacro -%}
+            {%- set l1 = (rates.limit_summer[0] * sd + rates.limit_other[0] * od) // period.days -%}
+            {%- set l2 = (rates.limit_summer[1] * sd + rates.limit_other[1] * od) // period.days -%}
+            {%- macro tier(k) %}{{ 3 if k > l2 else 2 if k > l1 else 1 }}{% endmacro -%}
+            {#- 시간 통계는 정시까지만 있다 -#}
+            {%- set base = now().replace(minute=0, second=0, microsecond=0) -%}
+            {%- set elapsed = ((base - as_datetime(period.start_ts)).total_seconds() // 3600) | int -%}
+            {%- set rows = (st | default({}, true)).get('statistics', {}).get('sensor.electric_energy', []) -%}
+            {%- set ns = namespace(pairs=[], missing=false, sum=0.0) -%}
+            {%- for r in rows -%}
+            {%- set d = as_local(as_datetime(r.start)).date().isoformat() -%}
+            {%- set ns.pairs = ns.pairs + [(d, r.get('change'))] -%}
+            {%- endfor -%}
+            {%- set have = dict(ns.pairs) -%}
+            {%- if elapsed > 0 -%}
+            {%- set ns.missing = period.before not in have -%}
+            {%- set first = as_datetime(period.start_ts) -%}
+            {%- for n in range(((base - timedelta(hours=1)) - first).days + 1) -%}
+            {%- set v = have.get((first + timedelta(days=n)).date().isoformat()) -%}
+            {%- if is_number(v) %}{% set ns.sum = ns.sum + v | float %}{% else %}{% set ns.missing = true %}{% endif -%}
+            {%- endfor -%}
+            {%- endif -%}
+            {%- set status = 'input' if not period.valid else 'early' if elapsed == 0
+                else 'no_data' if ns.missing else 'early' if elapsed < 72 else 'ok' -%}
+            {%- set has = period.valid and elapsed > 0 and not ns.missing -%}
+            {%- set raw = ns.sum * period.corr -%}
+            {%- set k = (raw + 0.000001) | int -%}
+            {%- set now_tier = tier(k) | int -%}
+            {%- set fc = none -%}
+            {%- set fc_tier = none -%}
+            {%- set alert = none -%}
+            {%- set cross = none -%}
+            {%- set fc_bill = none -%}
+            {%- if status == 'ok' -%}
+            {%- set fc = (raw / elapsed * period.days * 24) | round(0) | int -%}
+            {%- set fc_tier = tier(fc) | int -%}
+            {%- set alert = tier(fc * 97 // 100) | int -%}
+            {%- set fc_bill = cost(fc) | int -%}
+            {#- 넘는 날: 알림 단계가 현재보다 높으면 그 단계, 아니면 예상 단계의 하한 -#}
+            {%- set target = alert if alert > now_tier else fc_tier -%}
+            {%- if target > now_tier -%}
+            {%- set left = [l1, l2][target - 2] + 1 - raw -%}
+            {%- set cross = (base + timedelta(hours=left * elapsed / raw)).date().isoformat() -%}
+            {%- endif -%}
+            {%- endif -%}
+            {{ {'status': status, 'elapsed': elapsed,
+                'used': raw | round(1) if has else none,
+                'so_far': cost(k) | int if has else none,
+                'tier': now_tier if has else none, 'limit1': l1, 'limit2': l2,
+                'forecast': fc, 'forecast_tier': fc_tier, 'alert_tier': alert,
+                'cross': cross, 'bill': fc_bill} }}
+    sensor:
+      - name: 전기요금 추정 상태
+        unique_id: p19_elec_status
+        default_entity_id: sensor.elec_status
+        state: "{{ calc.status }}"
+        attributes:
+          contract: "{{ period.contract }}"
+          period_start: "{{ period.start }}"
+          period_end: "{{ period.last }}"
+          period_days: "{{ period.days }}"
+          elapsed_hours: "{{ calc.elapsed }}"
+          rates_ok: "{{ now().strftime('%Y%m%d') | int <= rates.fuel_until }}"
+      - name: 전기 검침 기간 사용량
+        unique_id: p19_elec_used
+        default_entity_id: sensor.elec_used
+        unit_of_measurement: kWh
+        availability: "{{ calc.used is not none }}"
+        state: "{{ calc.used }}"
+        attributes:
+          bill_so_far: "{{ calc.so_far }}"
+      - name: 전기 누진 단계
+        unique_id: p19_elec_tier
+        default_entity_id: sensor.elec_tier
+        availability: "{{ calc.tier is not none }}"
+        state: "{{ calc.tier }}"
+        attributes:
+          limit1: "{{ calc.limit1 }}"
+          limit2: "{{ calc.limit2 }}"
+      - name: 전기 예상 사용량
+        unique_id: p19_elec_forecast
+        default_entity_id: sensor.elec_forecast
+        unit_of_measurement: kWh
+        availability: "{{ calc.forecast is not none }}"
+        state: "{{ calc.forecast }}"
+      - name: 전기 예상 누진 단계
+        unique_id: p19_elec_forecast_tier
+        default_entity_id: sensor.elec_forecast_tier
+        availability: "{{ calc.forecast_tier is not none }}"
+        state: "{{ calc.forecast_tier }}"
+        attributes:
+          alert_tier: "{{ calc.alert_tier }}"
+          cross_date: "{{ calc.cross }}"
+      - name: 전기 예상 요금
+        unique_id: p19_elec_bill
+        default_entity_id: sensor.elec_bill
+        unit_of_measurement: 원
+        availability: "{{ calc.bill is not none }}"
+        state: "{{ calc.bill }}"
+
+# 예상 단계가 올라갈 때 검침 기간의 단계마다 1번. 저장값은 '기간시작|단계'.
+# 발송이 실패하면 저장하지 않으므로 다음 시각에 다시 시도한다.
+automation:
+  - id: p19_elec_tier_alert
+    alias: 전기 누진 단계 예상 알림
+    mode: single
+    triggers:
+      - trigger: time_pattern
+        minutes: 10
+    conditions:
+      - condition: template
+        value_template: >-
+          {%- set alert = state_attr('sensor.elec_forecast_tier', 'alert_tier') | int(0) -%}
+          {%- set saved = states('input_text.elec_tier_alerted').split('|') -%}
+          {%- set same = saved | length == 2 and saved[0] == state_attr('sensor.elec_status', 'period_start') -%}
+          {{ is_state('sensor.elec_status', 'ok')
+             and alert > states('sensor.elec_tier') | int(9)
+             and alert > (saved[1] | int(0) if same else 0) }}
+    actions:
+      - action: telegram_bot.send_message
+        data:
+          entity_id: notify.telegram_owner
+          disable_notification: "{{ now().hour >= 23 or now().hour < 7 }}"
+          title: "⚡ 전기 {{ state_attr('sensor.elec_forecast_tier', 'alert_tier') }}단계로 넘어갈 것 같아요"
+          message: >-
+            {%- set d = state_attr('sensor.elec_forecast_tier', 'cross_date') -%}
+            지금 {{ states('sensor.elec_used') }}kWh, {{ states('sensor.elec_tier') }}단계{{ '\n' -}}
+            예상 {{ states('sensor.elec_forecast') }}kWh
+            {%- if d %}, {{ d[5:7] | int }}월 {{ d[8:10] | int }}일쯤 넘어요{% endif %}{{ '\n' -}}
+            예상 요금 약 {{ '{:,}'.format((states('sensor.elec_bill') | int(0) + 50) // 100 * 100) }}원{{ '\n' -}}
+            추정 · {{ state_attr('sensor.elec_status', 'contract') }} 기준
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.elec_tier_alerted
+        data:
+          value: "{{ state_attr('sensor.elec_status', 'period_start') }}|{{ state_attr('sensor.elec_forecast_tier', 'alert_tier') }}"

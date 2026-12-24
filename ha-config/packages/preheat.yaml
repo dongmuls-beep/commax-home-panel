@@ -1,0 +1,204 @@
+# Preheat start time: arrival - (living target - room) x median minutes per degree.
+# Limits: COMMAX reports the room in whole degrees (up to 1 degree hidden) and
+# only a few recent samples are used, so this is a rough estimate. Fewer than 3
+# samples or no reading keeps the fixed time. Helpers are read by the dashboard too.
+# preheat_start: today's computed time, 00:00 when it cannot be computed.
+# preheat_run: when the preheat actually started today, 00:00 means not yet.
+
+input_boolean:
+  preheat_auto_enabled:
+    name: 예열 시각 자동 적용
+    icon: mdi:home-clock-outline
+  preheat_sampling:
+    name: 예열 속도 측정 중
+
+input_datetime:
+  preheat_arrival:
+    name: 예열 도착 목표
+    has_date: false
+    has_time: true
+  preheat_start:
+    name: 오늘 예열 계산 시각
+    has_date: true
+    has_time: true
+  preheat_run:
+    name: 예열 시작한 시각
+    has_date: true
+    has_time: true
+  preheat_reached:
+    name: 거실 목표 도달 시각
+    has_date: true
+    has_time: true
+  preheat_seen:
+    name: 예열 측정 마지막 읽기
+    has_date: true
+    has_time: true
+
+input_number:
+  preheat_room0:
+    name: 예열 측정 시작 실온
+    min: 0
+    max: 40
+    step: 0.5
+    mode: box
+
+input_text:
+  preheat_samples:
+    name: 최근 예열 표본(분)
+    max: 100
+
+template:
+  - sensor:
+      - name: 바깥 온도
+        unique_id: outdoor_temp
+        default_entity_id: sensor.outdoor_temp
+        device_class: temperature
+        unit_of_measurement: "°C"
+        state_class: measurement
+        availability: "{{ is_number(state_attr('weather.jib', 'temperature')) }}"
+        state: "{{ state_attr('weather.jib', 'temperature') }}"
+
+automation:
+  - id: preheat_calc
+    alias: 예열 시각 계산
+    mode: single
+    triggers:
+      - {trigger: time_pattern, minutes: "/5"}
+    conditions:
+      - condition: template
+        value_template: >
+          {% set today = now().strftime('%Y-%m-%d') %}
+          {% set hm = now().strftime('%H:%M') %}
+          {% set run = states('input_datetime.preheat_run') %}
+          {% set ran = run | length == 19 and run[:10] == today and run[11:] > '00:00:00' %}
+          {% set s = states('input_datetime.preheat_start') %}
+          {% set passed = s[:10] == today and '14:30' <= s[11:16] <= '17:30' and s[11:16] <= hm %}
+          {{ now().month in [11, 12, 1, 2, 3] and now().weekday() < 5
+             and '14:00' <= hm and hm < '17:30'
+             and not is_state('input_select.away_phase', 'away')
+             and not ran and not passed }}
+    actions:
+      - action: script.heat_slot
+        data: {slot: preheat}
+        response_variable: p
+      # 00:00 = cannot compute, the fixed time applies
+      - action: input_datetime.set_datetime
+        target: {entity_id: input_datetime.preheat_start}
+        data:
+          datetime: >
+            {% set n = now() %}
+            {% set goal = dict(p.targets)['climate.geosil'] %}
+            {% set room = state_attr('climate.geosil', 'current_temperature') %}
+            {% set ns = namespace(m=[]) %}
+            {% for x in states('input_text.preheat_samples').split(',') %}
+              {% if is_number(x) and 30 <= x | float <= 300 %}{% set ns.m = ns.m + [x | float] %}{% endif %}
+            {% endfor %}
+            {% set value = '00:00' %}
+            {% if ns.m | length >= 3 and is_state('climate.geosil', 'heat')
+                  and is_number(room) and 5 <= room | float <= 35 %}
+              {% set a = states('input_datetime.preheat_arrival')[:5] %}
+              {% set a = a if '17:00' <= a <= '22:00' else '19:00' %}
+              {% set gap = goal - room | float %}
+              {% set start = 1050 %}
+              {% if gap > 0 %}
+                {% set raw = a[:2] | int * 60 + a[3:] | int - gap * ns.m[-7:] | median %}
+                {% set start = [[(raw / 5 + 0.5) | int * 5, 870] | max, 1050] | min %}
+              {% endif %}
+              {# never store a time that is already gone #}
+              {% set start = [start, (n.hour * 60 + n.minute) // 5 * 5 + 5] | max %}
+              {% set value = '%02d:%02d' % (start // 60, start % 60) %}
+            {% endif %}
+            {{ n.strftime('%Y-%m-%d') }} {{ value }}:00
+
+  # Minutes until the living room rises 1 degree, and when it reaches the target.
+  # A reading gap over 15 min around the rise throws the sample away.
+  - id: preheat_sample
+    alias: 예열 속도 기록
+    mode: queued
+    max: 20
+    triggers:
+      - {trigger: state, entity_id: input_datetime.preheat_run, id: run}
+      - {trigger: state, entity_id: climate.geosil}
+      - {trigger: time_pattern, minutes: "/5"}
+    actions:
+      - action: script.heat_slot
+        data: {slot: preheat}
+        response_variable: p
+      - variables:
+          goal: "{{ dict(p.targets)['climate.geosil'] }}"
+          room: "{{ state_attr('climate.geosil', 'current_temperature') }}"
+          setpoint: "{{ state_attr('climate.geosil', 'temperature') }}"
+          known: "{{ is_number(state_attr('climate.geosil', 'current_temperature')) }}"
+          ran: >
+            {% set run = states('input_datetime.preheat_run') %}
+            {{ run | length == 19 and run[:10] == now().strftime('%Y-%m-%d') and run[11:] > '00:00:00' }}
+          age: "{{ now().timestamp() - state_attr('input_datetime.preheat_run', 'timestamp') | float(0) }}"
+      - if: "{{ trigger.id | default('') == 'run' }}"
+        then:
+          # a helper restored after a restart is not a new start
+          - if: >
+              {{ trigger.from_state is not none and trigger.from_state.state not in ['unknown', 'unavailable']
+                 and ran and 0 <= age <= 120 }}
+            then:
+              - if: >
+                  {{ is_state('climate.geosil', 'heat') and is_state('input_select.away_phase', 'idle')
+                     and known and room < goal and is_number(setpoint) and setpoint | float < goal }}
+                then:
+                  - action: input_number.set_value
+                    target: {entity_id: input_number.preheat_room0}
+                    data: {value: "{{ room }}"}
+                  - action: input_datetime.set_datetime
+                    target: {entity_id: input_datetime.preheat_seen}
+                    data: {datetime: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"}
+                  - action: input_boolean.turn_on
+                    target: {entity_id: input_boolean.preheat_sampling}
+                else:
+                  - action: input_boolean.turn_off
+                    target: {entity_id: input_boolean.preheat_sampling}
+        else:
+          - if: "{{ is_state('input_boolean.preheat_sampling', 'on') }}"
+            then:
+              - variables:
+                  elapsed: "{{ (age // 60) | int }}"
+              - choose:
+                  - conditions:
+                      - >
+                        {{ elapsed > 300 or not is_state('input_select.away_phase', 'idle')
+                           or (known and (not is_state('climate.geosil', 'heat')
+                               or (elapsed >= 20 and setpoint != goal))) }}
+                    sequence:
+                      - action: input_boolean.turn_off
+                        target: {entity_id: input_boolean.preheat_sampling}
+                  - conditions:
+                      - "{{ known and room >= states('input_number.preheat_room0') | float(99) + 1 }}"
+                    sequence:
+                      - if: >
+                          {{ elapsed >= 30
+                             and now().timestamp() - state_attr('input_datetime.preheat_seen', 'timestamp') | float(0) <= 900 }}
+                        then:
+                          - action: input_text.set_value
+                            target: {entity_id: input_text.preheat_samples}
+                            data:
+                              value: >
+                                {% set ns = namespace(l=[]) %}
+                                {% for x in states('input_text.preheat_samples').split(',') if is_number(x) %}
+                                  {% set ns.l = ns.l + [x] %}
+                                {% endfor %}
+                                {{ (ns.l + [elapsed | string])[-7:] | join(',') }}
+                      - action: input_boolean.turn_off
+                        target: {entity_id: input_boolean.preheat_sampling}
+                  - conditions:
+                      - "{{ known }}"
+                    sequence:
+                      - action: input_datetime.set_datetime
+                        target: {entity_id: input_datetime.preheat_seen}
+                        data: {datetime: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"}
+      # reached: once per start, also when the sample was thrown away
+      - if: >
+          {{ ran and known and room >= goal and now().hour < 23
+             and state_attr('input_datetime.preheat_reached', 'timestamp') | float(0)
+                 < state_attr('input_datetime.preheat_run', 'timestamp') | float(0) }}
+        then:
+          - action: input_datetime.set_datetime
+            target: {entity_id: input_datetime.preheat_reached}
+            data: {datetime: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"}

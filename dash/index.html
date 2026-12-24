@@ -86,7 +86,7 @@ h1 { font-size: 16px; line-height: 24px; font-weight: 600; }
 .slot.cur { background: var(--raised); color: var(--t1); }
 .slot.cur .tm { color: var(--t2); }
 .slot .tick { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent); }
-.nextline { margin-top: 12px; font-size: 13px; line-height: 20px; color: var(--t2); }
+.nextline { margin-top: 12px; font-size: 13px; line-height: 20px; color: var(--t2); word-break: keep-all; }
 .nextline b { font-weight: 500; color: var(--t1); }
 
 #chart { width: 100%; }
@@ -313,6 +313,34 @@ svg text { font: 400 12px/16px "Pretendard Variable", Pretendard, system-ui, san
   function row(k, v) { return '<li><span class="k">' + k + '</span><span class="v">' + v + '</span></li>'; }
   function delta(v) { return v == null ? '\u2014' : (v >= 0 ? '+' : '\u2212') + Math.abs(v).toFixed(1); }
 
+  // electricity estimate rows (values from the HA package; absent in older data)
+  function costRows(c) {
+    if (!c) return '';
+    var span = c.start && c.end ? esc(c.start) + '~' + esc(c.end) : '';
+    var head = ['전기요금 추정', c.contract ? esc(c.contract) + ' 기준' : '', span].filter(Boolean).join(' \u00b7 ');
+    function kwh(v, digits, tier) { return f(v, digits) + '<small>kWh' + (tier == null ? '' : ' \u00b7 ' + f(tier, 0) + '단계') + '</small>'; }
+    var h = '<li class="grp">' + head + '</li>';
+    if (c.status === 'no_data') h += row('예상', '자료 부족');
+    else if (c.status === 'input') h += row('예상', '설정값 없음');
+    else {
+      h += row('이번 기간 사용', kwh(c.used, 1, c.tier));
+      h += c.status === 'early' ? row('예상', '72시간 뒤부터') :
+        row('예상 사용', kwh(c.forecast, 0, c.forecast_tier)) +
+        row('예상 요금', c.bill == null ? '\u2014' : '약 ' + Number(c.bill).toLocaleString('ko-KR') + '원');
+    }
+    if (!c.rates_ok) h += row(dot('bad') + '연료비 단가 확인 필요', '');
+    return h + '<li class="grp">TV 수신료와 공동전기료 제외</li>';
+  }
+
+  function preheatLine(p, now) {
+    if (!p) return '';
+    var h = p.calc ? '예열 계산 <b>' + esc(p.calc) + '</b> \u00b7 고정 ' + esc(p.fixed) + ' \u00b7 ' + (p.auto ? '적용 중' : '적용 안 함') :
+      '예열 계산 ' + (String(now).slice(-5) < '14:00' ? '14:00부터' : '없음') + ' \u00b7 고정 ' + esc(p.fixed);
+    if (p.actual) h += ' \u00b7 오늘 ' + esc(p.actual) + ' 시작';
+    if (p.reached) h += ' \u00b7 ' + esc(p.reached) + ' 도달';
+    return '<div>' + h + '</div>';
+  }
+
   function render(d) {
     var rm = {}; d.rooms.forEach(function (r) { rm[r.id] = r; });
     var el = d.energy.electric;
@@ -338,7 +366,8 @@ svg text { font: 400 12px/16px "Pretendard Variable", Pretendard, system-ui, san
     }).join('');
     var nx = s.next, tg = nx.targets ? Object.keys(nx.targets).slice(0, 2).map(function (k) { return k + ' ' + nx.targets[k]; }).join(' \u00b7 ') : '';
     $('nextline').innerHTML = (s.enabled ? '' : '<span class="st">' + dot() + '시간표 꺼짐</span> \u00b7 ') +
-      '다음 <b>' + (nx.tomorrow ? '내일 ' : '') + esc(nx.at) + ' ' + esc(nx.label) + '</b>' + (tg ? ' ' + esc(tg) : '');
+      '다음 <b>' + (nx.tomorrow ? '내일 ' : '') + esc(nx.at) + ' ' + esc(nx.label) + '</b>' + (tg ? ' ' + esc(tg) : '') +
+      preheatLine(s.preheat, d.now);
 
     paintDials(d);
 
@@ -384,7 +413,8 @@ svg text { font: 400 12px/16px "Pretendard Variable", Pretendard, system-ui, san
       row('오늘 난방', u(e.heating, 1, 'kWh')) +
       row('오늘 수도', u(e.water, 2, 'm\u00b3')) +
       row('오늘 온수', u(e.warm_water, 2, 'm\u00b3')) +
-      row('오늘 가스', u(e.gas, 2, 'm\u00b3'));
+      row('오늘 가스', u(e.gas, 2, 'm\u00b3')) +
+      costRows(d.cost);
 
     var geoOn = false;
     $('devrows').innerHTML = d.lights.map(function (l) {

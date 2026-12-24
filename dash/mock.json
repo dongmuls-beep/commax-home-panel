@@ -130,6 +130,18 @@
    0.32
   ]
  },
+ "cost": {
+  "status": "ok",
+  "contract": "고압",
+  "start": "01-01",
+  "end": "01-31",
+  "used": 182.3,
+  "tier": 1,
+  "forecast": 374,
+  "forecast_tier": 2,
+  "bill": 64900,
+  "rates_ok": true
+ },
  "lights": [
   {
    "name": "거실등",
@@ -182,6 +194,14 @@
  },
  "schedule": {
   "enabled": true,
+  "preheat": {
+   "calc": "16:10",
+   "fixed": "17:30",
+   "auto": false,
+   "actual": "17:30",
+   "reached": "18:55",
+   "effective": "17:30"
+  },
   "slots": [
    {
     "at": "07:00",

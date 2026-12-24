@@ -210,4 +210,90 @@ assert s.static_lookup("/home-charts.js") == ("home-charts.js", "no-cache")
 assert all(s.static_lookup(x) is None for x in ("/vendor/../server.py", "/vendor/", "/server.py",
            "/vendor/%2e%2e/server.py", "//vendor/Recharts.js", "/mock.json"))
 
+# appliance states: every known one has a Korean name
+APPL_STATES = """power_off power_on initial initializing standby stay sleep reserved pause paused charging charging_complete
+running detecting display_loadsize checking_turbidity add_drain dispensing detergent_amount soaking prewash rinsing
+rinse_hold spinning softening drying cooling cool_down end_cooling steam steam_softening presteam preheat refreshing
+sterilize shoes_module smart_grid_run night_dry wrinkle_care end complete done running_end cancel error as_pop_up
+power_fail diagnosis firmware fota frozen_prevent_initial frozen_prevent_running frozen_prevent_pause preference
+change_condition lock unavailable""".split()
+for _st in APPL_STATES:
+    _ko = s.appliance_ko(_st)
+    assert _ko != "알 수 없음" and not any(c.isascii() and c.isalpha() for c in _ko), (_st, _ko)
+assert s.appliance_ko("end") == s.appliance_ko("complete") == "완료" and s.appliance_ko("unavailable") == "끊김"
+assert all(s.appliance_ko(x) == "알 수 없음" for x in (None, "unknown", "some_new_state"))
+
+# electricity cost estimate: values come from the HA package sensors, nothing is recomputed
+def _cost(status="ok", bill="57890", rates_ok=True, **over):
+    v = {"elec_used": "210.4", "elec_tier": "2", "elec_forecast": "340", "elec_forecast_tier": "2", "elec_bill": bill,
+         "elec_status": status, **over}
+    a = {"contract": "고압", "period_start": "2026-12-01", "period_end": "2026-12-31", "rates_ok": rates_ok}
+    return s.cost_view(lambda e: v.get(e.split(".")[1]), lambda e, k: a.get(k) if e == "sensor.elec_status" else None)
+
+
+assert _cost() == {"status": "ok", "contract": "고압", "start": "12-01", "end": "12-31", "used": 210.4, "tier": 2,
+                   "forecast": 340, "forecast_tier": 2, "bill": 57900, "rates_ok": True}
+assert _cost(bill="57850")["bill"] == 57900 and _cost(bill="57840")["bill"] == 57800
+_c = _cost("early", elec_forecast="unavailable", elec_forecast_tier="unavailable", elec_bill="unavailable")
+assert (_c["used"], _c["tier"], _c["forecast"], _c["forecast_tier"], _c["bill"]) == (210.4, 2, None, None, None)
+for _x in ("no_data", "input"):
+    _c = _cost(_x)
+    assert [_c[k] for k in ("used", "tier", "forecast", "forecast_tier", "bill")] == [None] * 5
+assert _cost(rates_ok=False)["rates_ok"] is False
+assert _cost(None) is None and _cost("unavailable") is None
+
+# preheat: calculated start time of the HA package (phase 20). The fixed time is read from the server
+FIXED = s.PREHEAT_FIXED
+_wed, _sat = d(2026, 11, 25, 15, 0), d(2026, 11, 28, 15, 0)
+assert s.slot_at(d(2026, 11, 25, 15, 9), "15:10") == "leave"
+assert s.slot_at(d(2026, 11, 25, 15, 10), "15:10") == "preheat"
+assert s.next_slot(_wed, "15:10") == (d(2026, 11, 25, 15, 10), "preheat")
+assert s.slots_for(_sat, "15:10") == s.slots_for(_sat)
+# tomorrow keeps the fixed time
+assert s.next_slot(d(2026, 11, 25, 23, 30), "15:10") == s.next_slot(d(2026, 11, 25, 23, 30))
+_at, _k = s.next_slot(d(2026, 11, 26, 9, 0), "15:10")
+assert (_at, _k) == (d(2026, 11, 26, 15, 10), "preheat")
+
+
+def _pre(now=_wed, **over):
+    v = {"input_boolean.preheat_auto_enabled": "off", "input_datetime.preheat_start": "2026-11-25 15:10:00",
+         "input_datetime.preheat_run": "2026-11-24 15:00:00", "input_datetime.preheat_reached": "2026-11-24 18:00:00"}
+    for k, x in over.items():
+        v[("input_boolean." if k == "preheat_auto_enabled" else "input_datetime.") + k] = x
+    return s.preheat_view(v.get, now)
+
+
+assert _pre() == {"calc": "15:10", "fixed": FIXED, "auto": False, "actual": None, "reached": None, "effective": FIXED}
+assert _pre(preheat_auto_enabled="on")["effective"] == "15:10" and _pre(preheat_auto_enabled="on")["auto"] is True
+for _x in ("2026-11-24 15:10:00", "2026-11-25 00:00:00", "2026-11-25 14:25:00", "2026-11-25 17:35:00",
+           "unknown", "unavailable", "2026-11-25 1x:10:00"):
+    _p = _pre(preheat_auto_enabled="on", preheat_start=_x)
+    assert _p["calc"] is None and _p["effective"] == FIXED, _x
+for _x in ("14:30", "17:30"):
+    assert _pre(preheat_start="2026-11-25 %s:00" % _x)["calc"] == _x
+_p = _pre(preheat_run="2026-11-25 15:10:04", preheat_reached="2026-11-25 18:55:00")
+assert (_p["actual"], _p["reached"]) == ("15:10", "18:55")
+assert _pre(preheat_run="2026-11-25 15:10:04", preheat_reached="2026-11-25 15:00:00")["reached"] is None
+assert _pre(preheat_run="2026-11-25 15:10:04")["reached"] is None          # reached yesterday
+assert _pre(preheat_reached="2026-11-25 18:55:00")["reached"] is None      # no run today
+_p = _pre(preheat_run="2026-11-25 00:00:00", preheat_reached="2026-11-25 00:00:00")
+assert (_p["actual"], _p["reached"]) == (None, None)
+assert _pre(now=_sat) is None
+assert _pre(now=d(2026, 4, 1, 15, 0)) is None and _pre(now=d(2026, 10, 30, 15, 0)) is None
+assert _pre(now=d(2026, 3, 31, 15, 0)) is not None
+assert s.preheat_view({}.get, _wed) is None
+
+# heat_slot is called by slot name, never by time (a calculated time would cache another slot's values)
+_calls, _ha = [], s.ha
+s.ha = lambda method, path, body=None: _calls.append(body) or {"service_response": {"targets": []}}
+s.SLOT_CACHE.clear()
+s.SLOT_CALL[0] = None
+assert s.slot_targets(_wed, "15:10")[:2] == (d(2026, 11, 25, 15, 10), "preheat")
+s.SLOT_CACHE.clear()
+s.fill_today_slots(_wed, "15:10")
+s.ha = _ha
+s.SLOT_CACHE.clear()
+s.SLOT_CALL[0] = None
+assert _calls == [{"slot": "preheat"}] + [{"slot": k} for _, k in s.slots_for(_wed)], _calls
+
 print("DASH_SELFTEST_OK")

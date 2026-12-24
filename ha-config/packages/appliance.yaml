@@ -1,0 +1,78 @@
+# Appliance done alert. One message per cycle: a working state opens the
+# cycle helper, the done state closes it and sends. The helpers are restored
+# after a restart. Read them only inside actions: automation-level variables
+# and conditions are rendered before earlier queued runs have finished.
+
+input_boolean:
+  appl_washer_open:
+    name: 세탁기 동작 기록
+  appl_washtower_open:
+    name: 워시타워 동작 기록
+  appl_dishwasher_open:
+    name: 식기세척기 동작 기록
+  appl_styler_open:
+    name: 스타일러 동작 기록
+
+automation:
+  - id: appliance_done
+    alias: 가전 완료 알림
+    mode: queued
+    max: 50
+    triggers:
+      - trigger: state
+        entity_id:
+          - sensor.setagsil_setaggi_current_status
+          - sensor.setagsil_weositaweo_current_status
+          - sensor.jubang_siggiseceoggi_current_status
+          - sensor.cimsil_seutailreo_current_status
+        not_to: [unknown, unavailable]
+    variables:
+      table:
+        sensor.setagsil_setaggi_current_status:
+          {name: 세탁기, helper: input_boolean.appl_washer_open, done: end, emoji: 🧺}
+        sensor.setagsil_weositaweo_current_status:
+          {name: 워시타워, helper: input_boolean.appl_washtower_open, done: end, emoji: 🧺}
+        sensor.jubang_siggiseceoggi_current_status:
+          {name: 식기세척기, helper: input_boolean.appl_dishwasher_open, done: end, emoji: 🍽️}
+        sensor.cimsil_seutailreo_current_status:
+          {name: 스타일러, helper: input_boolean.appl_styler_open, done: complete, emoji: 👔}
+      working: [detecting, running, rinsing, spinning, drying, cooling, end_cooling, add_drain,
+                checking_turbidity, dispensing, prewash, soaking, softening, steam, steam_softening,
+                presteam, refreshing, sterilize, shoes_module, smart_grid_run]
+      dev: "{{ table[trigger.entity_id] }}"
+      new_state: "{{ trigger.to_state.state }}"
+    actions:
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ new_state in working }}"
+            sequence:
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: "{{ dev.helper }}"
+          - conditions:
+              - condition: template
+                value_template: "{{ new_state == dev.done and is_state(dev.helper, 'on') }}"
+            sequence:
+              # Close before sending, so a restart in between cannot send twice.
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: "{{ dev.helper }}"
+              - action: telegram_bot.send_message
+                continue_on_error: true
+                data:
+                  entity_id: notify.telegram_owner
+                  disable_notification: "{{ now().hour >= 23 or now().hour < 7 }}"  # silent 23-07
+                  title: "{{ dev.emoji }} {{ dev.name }} 완료"
+                  # after a reconnect the change time is not the finish time
+                  message: >-
+                    {%- set f = trigger.from_state -%}
+                    {{ '' if f is none or f.state in ['unknown', 'unavailable']
+                       else as_local(trigger.to_state.last_changed).strftime('%H:%M') ~ '에 ' }}끝났습니다
+          - conditions:
+              - condition: template
+                value_template: "{{ new_state == 'power_off' }}"
+            sequence:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: "{{ dev.helper }}"

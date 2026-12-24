@@ -40,6 +40,7 @@ MCP 도구를 쓸 수 있는 AI 비서에서 집 상태를 묻고 기기를 제�
 | `away_change` | 설정된 외출의 귀가 시각 변경 초안 |
 | `away_confirm`, `away_cancel` | 초안 확정, 외출 취소 |
 | `vacuum_status`, `vacuum_history` | 청소기 상태, 청소 이력 조회 |
+| `energy_cost` | 이번 검침 기간 전기 사용량, 누진 단계, 예상 요금(추정) 조회 |
 | `vacuum_action`, `vacuum_clean` | 청소기 동작, 방별 청소 |
 | `vacuum_set`, `vacuum_station` | 청소기 설정, 충전대 기능 |
 
